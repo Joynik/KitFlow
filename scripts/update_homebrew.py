@@ -1,4 +1,4 @@
-"""Generate the tap formula from a published release and its checksums."""
+"""Generate the tap formula from GitHub release asset digests."""
 
 import argparse
 import json
@@ -8,7 +8,7 @@ from pathlib import Path
 PLATFORMS = ("macos-arm64", "linux-arm64", "linux-x86_64")
 
 
-def formula(release: dict, checksums: str) -> str:
+def formula(release: dict) -> str:
     version = release["tag_name"]
     if not re.fullmatch(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)", version):
         raise ValueError("Expected a stable MAJOR.MINOR.PATCH release")
@@ -17,24 +17,19 @@ def formula(release: dict, checksums: str) -> str:
     homepage = "https://github.com/Joynik/KitFlow"
     if release["html_url"] != f"{homepage}/releases/tag/{version}":
         raise ValueError("Unexpected release repository")
-    hashes = {}
-    for line in checksums.splitlines():
-        match = re.fullmatch(r"([a-f0-9]{64})  (?:\./)?(kitflow-[A-Za-z0-9_.-]+\.tar\.gz)", line)
-        if not match or match[2] in hashes:
-            raise ValueError("Invalid or duplicate checksum entry")
-        hashes[match[2]] = match[1]
     assets = {asset["name"]: asset for asset in release["assets"]}
     rows = {}
     for platform in PLATFORMS:
         name = f"kitflow-{version}-{platform}.tar.gz"
         asset = assets[name]
         url = f"{homepage}/releases/download/{version}/{name}"
-        checksum = hashes[name]
         if asset["browser_download_url"] != url or asset["state"] != "uploaded":
             raise ValueError("Missing or unexpected release archive")
-        if asset.get("digest") and asset["digest"] != f"sha256:{checksum}":
-            raise ValueError("Release asset digest does not match SHA256SUMS")
-        rows[platform] = (url, checksum)
+        digest = asset.get("digest")
+        match = re.fullmatch(r"sha256:([a-f0-9]{64})", digest) if isinstance(digest, str) else None
+        if not match:
+            raise ValueError(f"Missing or invalid GitHub SHA-256 digest for {name}")
+        rows[platform] = (url, match[1])
 
     def archive(platform: str, indent: str) -> str:
         url, checksum = rows[platform]
@@ -82,12 +77,11 @@ end
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--release", type=Path, required=True)
-    parser.add_argument("--checksums", type=Path, required=True)
     parser.add_argument("--tap", type=Path, required=True)
     args = parser.parse_args()
     release = json.loads(args.release.read_text())
     target = args.tap / "Formula/kitflow.rb"
-    content = formula(release, args.checksums.read_text())
+    content = formula(release)
     if target.exists():
         match = re.search(r'^  version "([0-9.]+)"$', target.read_text(), re.M)
         if not match:

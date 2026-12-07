@@ -146,8 +146,7 @@ jobs:
           Path('../release-notes.md').write_text(section.strip() + '\n')
           PYTHON
           test "$(git rev-parse "refs/tags/$RELEASE_TAG^{commit}")" = "$GITHUB_SHA"
-          sha256sum ./*.tar.gz > SHA256SUMS
-          gh release create "$RELEASE_TAG" ./*.tar.gz SHA256SUMS --verify-tag --title "$RELEASE_TAG" --notes-file ../release-notes.md --latest
+          gh release create "$RELEASE_TAG" ./*.tar.gz --verify-tag --title "$RELEASE_TAG" --notes-file ../release-notes.md --latest
 
   homebrew:
     needs: [prepare, release]

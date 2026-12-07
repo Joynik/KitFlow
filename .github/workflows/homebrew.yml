@@ -52,8 +52,7 @@ jobs:
           RELEASE_TAG: ${{ inputs.version || github.event.release.tag_name }}
         run: |
           gh api "repos/$GH_REPO/releases/tags/$RELEASE_TAG" > "$RUNNER_TEMP/release.json"
-          gh release download "$RELEASE_TAG" --pattern SHA256SUMS --dir "$RUNNER_TEMP"
-          uv run --no-project python scripts/update_homebrew.py --release "$RUNNER_TEMP/release.json" --checksums "$RUNNER_TEMP/SHA256SUMS" --tap tap
+          uv run --no-project python scripts/update_homebrew.py --release "$RUNNER_TEMP/release.json" --tap tap
           ruby -c tap/Formula/kitflow.rb
       - name: Commit and push formula
         working-directory: tap
