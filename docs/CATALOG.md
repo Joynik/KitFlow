@@ -210,4 +210,4 @@ Create an empty test directory, run `kitflow check -b ./box -p /tmp/example`, th
 `kitflow init -b ./box -p /tmp/example`. After editing a template, run
 `kitflow diff -b ./box -p /tmp/example`. Checks validate TOML and JSON templates, including files in
 directory templates. They do not download, write or execute tasks. See
-[INSTRUCTION.md](INSTRUCTION.md) for project usage and ownership rules.
+[INSTRUCTION.md](../src/kitflow/INSTRUCTION.md) for project usage and ownership rules.

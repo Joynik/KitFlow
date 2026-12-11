@@ -7,4 +7,5 @@ KitFlow downloads this example into `~/.config/kitflow/default/` on first use. P
 `~/.config/kitflow/`. Run `kitflow upgrade` to refresh only the standard layer. Keep a backup of
 your overrides. Define wizard steps and recommendations in `kitflow-box.toml`.
 
-See [the user instructions](../docs/INSTRUCTION.md) and [the format reference](../docs/CATALOG.md).
+See [the user instructions](../src/kitflow/INSTRUCTION.md) and
+[the format reference](../docs/CATALOG.md).

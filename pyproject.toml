@@ -30,8 +30,8 @@ build = [
 ]
 
 [build-system]
-requires = ["hatchling>=1.33.0,<2"]
-build-backend = "hatchling.build"
+requires = ["uv_build>=0.13.14,<0.14"]
+build-backend = "uv_build"
 
 [tool.deptry]
 ignore_notebooks = true
@@ -40,14 +40,8 @@ known_first_party = ["kitflow"]
 [tool.deptry.package_module_name_map]
 nuitka = "nuitka"
 
-[tool.hatch.build.targets.wheel]
-packages = ["src/kitflow"]
-
-[tool.hatch.build.targets.wheel.force-include]
-"docs/INSTRUCTION.md" = "kitflow/INSTRUCTION.md"
-
-[tool.hatch.build.targets.sdist]
-include = ["/src/kitflow", "/docs/INSTRUCTION.md", "/pyproject.toml", "/README.md", "/LICENSE"]
+[tool.uv.build-backend]
+source-include = ["README.md"]
 
 [tool.pytest.ini_options]
 asyncio_default_fixture_loop_scope = "function"

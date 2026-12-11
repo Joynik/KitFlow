@@ -30,7 +30,7 @@ kitflow -i
 
 From this checkout, test unpublished templates with
 `uv run kitflow init --project /path/to/project --box ./box`. See
-[the user instructions](docs/INSTRUCTION.md) and [the box format](docs/CATALOG.md).
+[the user instructions](src/kitflow/INSTRUCTION.md) and [the box format](docs/CATALOG.md).
 
 ## Develop and build
 
