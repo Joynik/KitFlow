@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## 0.21.4 — 2026-12-11
+
+### Fixed
+
+- Set the POSIX shell for generated mise tasks in new and existing projects while preserving
+  existing shell choices.
+- Bundle the offline instructions in Python packages built with `uv_build`.
+
 ## 0.21.3 — 2026-12-11
 
 ### Fixed

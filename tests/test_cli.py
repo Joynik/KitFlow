@@ -191,7 +191,10 @@ def test_config_does_not_prepare_the_box(capsys):
 def test_bundled_guide_matches_published_instructions():
     from kitflow.source import read_instructions
 
-    assert read_instructions() == (Path(__file__).parents[1] / "src/kitflow/INSTRUCTION.md").read_text()
+    assert (
+        read_instructions()
+        == (Path(__file__).parents[1] / "src/kitflow/INSTRUCTION.md").read_text()
+    )
 
 
 @pytest.mark.parametrize("review", [False, True])
