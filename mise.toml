@@ -14,11 +14,11 @@ PYTHON_ENTRYPOINT = "{{ env.PYTHON_ENTRYPOINT | default(value=vars.python_entryp
 PYTHON_BUILD_DIRECTORY = "{{ env.PYTHON_BUILD_DIRECTORY | default(value=vars.python_build_directory) }}"
 
 [vars]
-project_root = "."  # Relative to mise.toml; absolute paths are also allowed.
-python_source = "."  # Relative to project_root; use "." for the project folder.
-python_tests = "tests"  # Relative to project_root; absolute paths are also allowed.
-python_entrypoint = "main.py"  # Entry file, relative to project_root.
-python_build_directory = "dist"  # Output folder, relative to project_root.
+project_root = "." # Relative to mise.toml; absolute paths are also allowed.
+python_source = "." # Relative to project_root; use "." for the project folder.
+python_tests = "tests" # Relative to project_root; absolute paths are also allowed.
+python_entrypoint = "main.py" # Entry file, relative to project_root.
+python_build_directory = "dist" # Output folder, relative to project_root.
 
 [task_config]
 shell = "sh -o errexit -c"
