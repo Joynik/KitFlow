@@ -1,6 +1,6 @@
 schema = 1
 migrated_box_version = 1
-box_version = 11
+box_version = 14
 
 [selection]
 components = ["python", "ruff", "ty", "vulture", "deptry", "nuitka", "rumdl", "pytest", "env-example", "agents"]
@@ -87,7 +87,7 @@ once = false
 path = "TOOLS.md"
 kind = "file"
 key = ""
-sha256 = "dfe90a5ac98e0f9a7bbc0d07eef0a1f78d737bb93a725bc4098f8a0ab9a5b9bc"
+sha256 = "f8d4405667e0dda149ff3c4b36d764a0d963eef33d008b2cd62156407e164a04"
 once = false
 
 [state.artifacts."defaults.base"]
