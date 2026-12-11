@@ -116,6 +116,10 @@ Clippy fixes require a clean working tree. Django and djLint use uv, which may s
 djLint scans `templates/` by default. Initial `[settings]` sets `task.quiet = true` to hide command
 echoes while keeping tool output. Add it manually to an older project if desired.
 
+The standard Box sets `task_config.shell = "sh -o errexit -c"` for its POSIX shell tasks. New
+projects receive it during init. Existing projects can accept the missing setting in
+**Review and update files**. KitFlow preserves a shell already set in the project.
+
 Install the project's development dependencies before running its optional code and dependency
 checks. For a uv project, run `uv sync`; for a Bun project, run `bun install`. For Cargo Machete,
 run `mise run install-cargo-machete` once to install its executable under the Rust project's

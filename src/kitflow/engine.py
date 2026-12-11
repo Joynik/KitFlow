@@ -84,7 +84,7 @@ def parse_config(root: Path, content: bytes | None) -> dict:
         if not isinstance(seeded, list) or any(
             not isinstance(key, list)
             or len(key) < 2
-            or key[0] not in ("vars", "env", "settings")
+            or key[0] not in mise.DEFAULT_SECTIONS
             or any(not isinstance(part, str) for part in key)
             for key in seeded
         ):

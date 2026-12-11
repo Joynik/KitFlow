@@ -65,7 +65,7 @@ def test_deselect_preserves_shared_defaults_and_untracked_keys(catalog_path, tmp
 
 def test_defaults_never_add_tools(catalog_path):
     (catalog_path / "settings.toml").write_text('[tools]\npython="latest"\n')
-    with pytest.raises(KitFlowError, match="only vars, env and settings"):
+    with pytest.raises(KitFlowError, match="only vars, env, settings, task_config"):
         Catalog(catalog_path)
 
 
@@ -219,3 +219,25 @@ def test_generated_python_paths_are_normalized(tmp_path, absolute_paths):
     values = json.loads(result.stdout)
     assert values["PROJECT_ROOT"] == str(root)
     assert values["PYTHON_SOURCE"] == str(source)
+
+
+@pytest.mark.parametrize("existing_shell", [None, "bash -c"])
+def test_standard_task_shell_is_seeded_on_update(tmp_path, existing_shell):
+    standard = Path(__file__).parents[1] / "box"
+    old = Catalog(standard)
+    old.data["defaults"] = [row for row in old.data["defaults"] if row["id"] != "task-shell"]
+    apply(plan(tmp_path, old, [], load_config(tmp_path)), {})
+    path = tmp_path / "mise.toml"
+    if existing_shell:
+        with path.open("a") as handle:
+            handle.write(f'\n[task_config]\nshell = "{existing_shell}"\n')
+
+    current = Catalog(standard)
+    apply(plan(tmp_path, current, [], load_config(tmp_path)), {})
+    assert mise.parse(path.read_text())["task_config"]["shell"] == (
+        existing_shell or "sh -o errexit -c"
+    )
+    document = load_config(tmp_path)
+    tracked = ["task_config", "shell"] in document["state"]["seeded_mise_keys"]
+    assert tracked == (existing_shell is None)
+    assert not plan(tmp_path, current, [], document).changes

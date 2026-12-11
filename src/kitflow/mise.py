@@ -7,6 +7,7 @@ import tomllib
 from kitflow.catalog import Artifact, KitFlowError
 
 MARKER = re.compile(r"^# kitflow:(begin|end) ([A-Za-z0-9_.:-]+)\s*$", re.MULTILINE)
+DEFAULT_SECTIONS = ("vars", "env", "settings", "task_config")
 HEADER = re.compile(r"^\s*\[.*\]\s*(?:#.*)?$", re.MULTILINE)
 
 
@@ -169,8 +170,8 @@ def missing_defaults(text: str, content: bytes) -> bytes:
     import tomlkit
 
     incoming = tomlkit.parse(content.decode())
-    if set(incoming) - {"vars", "env", "settings"}:
-        raise KitFlowError("Mise defaults may contain only vars, env and settings")
+    if set(incoming).difference(DEFAULT_SECTIONS):
+        raise KitFlowError(f"Mise defaults may contain only {', '.join(DEFAULT_SECTIONS)}")
     current = parse(text)
     for section, value in incoming.items():
         if not isinstance(value, dict) or (
@@ -207,7 +208,7 @@ def setting_keys(data: dict) -> set[tuple[str, ...]]:
 
     return {
         path
-        for section in ("vars", "env", "settings")
+        for section in DEFAULT_SECTIONS
         if isinstance(data.get(section), dict)
         for path in leaves(data[section], (section,))
     }

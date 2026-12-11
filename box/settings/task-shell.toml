@@ -1,0 +1,2 @@
+[task_config]
+shell = "sh -o errexit -c"

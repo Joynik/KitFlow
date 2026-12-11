@@ -1957,6 +1957,11 @@ template = "settings/base.toml"
 when = []
 
 [[defaults]]
+id = "task-shell"
+template = "settings/task-shell.toml"
+when = []
+
+[[defaults]]
 id = "python-project"
 example_section = "Python project paths"
 template = "settings/python-project.toml"

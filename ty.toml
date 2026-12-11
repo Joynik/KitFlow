@@ -16,7 +16,7 @@ output-format = "concise"
 error-on-warning = false
 
 [rules]
-unused-awaitable = "error"
+unused-coroutine = "error"
 unused-ignore-comment = "warn"
 unused-type-ignore-comment = "warn"
 redundant-condition = "warn"

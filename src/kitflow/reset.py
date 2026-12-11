@@ -108,7 +108,7 @@ def setting_edits(change: Change, before: str, after: str) -> list[Edit]:
         )
 
     for section in new_doc:
-        if section in {"vars", "env", "settings"}:
+        if section in mise.DEFAULT_SECTIONS:
             walk(old_doc.get(section, missing), new_doc[section], (section,))
     return edits
 
