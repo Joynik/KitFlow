@@ -2,4 +2,4 @@
 project_root = "." # Relative to mise.toml; absolute paths are also allowed.
 
 [env]
-PROJECT_ROOT = '{{ [config_root, env.PROJECT_ROOT | default(value=vars.project_root)] | join_path | absolute }}'
+PROJECT_ROOT = "{{ [config_root, env.PROJECT_ROOT | default(value=vars.project_root)] | join_path | absolute }}"

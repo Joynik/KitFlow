@@ -2,4 +2,4 @@
 python_source = "." # Relative to project_root; use "." for the project folder.
 
 [env]
-PYTHON_SOURCE = '{{ [env.PROJECT_ROOT, env.PYTHON_SOURCE | default(value=vars.python_source)] | join_path | absolute }}'
+PYTHON_SOURCE = "{{ [env.PROJECT_ROOT, env.PYTHON_SOURCE | default(value=vars.python_source)] | join_path | absolute }}"
