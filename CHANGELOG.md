@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Fixed
+
+- Reject older Box versions and apply pending Box migrations when reconfiguring with `kitflow init`.
+- Preserve existing `.env` files even when a personal Box declares them as managed.
+- Report errors that prevent KitFlow from applying planned changes to `mise.toml`.
+
 ## 0.21.4 — 2026-12-11
 
 ### Fixed

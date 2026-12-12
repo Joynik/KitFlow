@@ -281,6 +281,18 @@ def plan(
             not reset or artifact.kind in {"task", "env"}
         ):
             continue
+        if artifact.path == ".env":
+            path = root / artifact.path
+            if (
+                identity in desired
+                and identity not in records
+                and not (path.exists() or path.is_symlink())
+            ):
+                result.snapshots[artifact.path] = None
+                result.changes.append(
+                    Change(replace(artifact, once=True), None, artifact.content, "create")
+                )
+            continue
         path = safe_path(root, artifact.path, allow_link=artifact.kind in {"file", "symlink"})
         if artifact.path not in result.snapshots:
             result.snapshots[artifact.path] = read_entry(path)

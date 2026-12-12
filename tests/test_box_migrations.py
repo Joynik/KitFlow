@@ -23,7 +23,8 @@ def test_update_leaves_legacy_translation_keys_user_owned(tmp_path):
     assert "migrated_box_version" not in project
 
 
-def test_future_migration_is_required_even_if_box_already_applied(tmp_path, monkeypatch):
+@pytest.mark.parametrize("command", ["init", "update"])
+def test_future_migration_is_required_even_if_box_already_applied(tmp_path, monkeypatch, command):
     box = tmp_path / "box"
     shutil.copytree(BOX, box)
     (box / ".version").write_text("5\n")
@@ -33,7 +34,8 @@ def test_future_migration_is_required_even_if_box_already_applied(tmp_path, monk
     config = project / "kitflow.toml"
     original = "schema=1\nbox_version=5\nmigrated_box_version=1\n[selection]\ncomponents=[]\n"
     config.write_text(original)
-    args = cli.parser().parse_args(["update", "-b", str(box), "-p", str(project), "-y"])
+    components = ["-c", ""] if command == "init" else []
+    args = cli.parser().parse_args([command, "-b", str(box), "-p", str(project), "-y", *components])
     with pytest.raises(KitFlowError, match="upgrade KitFlow first"):
         cli.run(args)
     assert config.read_text() == original
@@ -43,6 +45,17 @@ def test_future_migration_is_required_even_if_box_already_applied(tmp_path, monk
     assert cli.run(args) == 0
     assert executed == [2]
     assert load_config(project)["migrated_box_version"] == 2
+
+
+def test_init_rejects_an_older_box_without_changing_project(tmp_path):
+    config = tmp_path / "kitflow.toml"
+    version = Catalog(BOX).version + 1
+    original = f"schema=1\nbox_version={version}\n[selection]\ncomponents=[]\n"
+    config.write_text(original)
+    args = cli.parser().parse_args(["init", "-b", str(BOX), "-p", str(tmp_path), "-c", "", "-y"])
+    with pytest.raises(KitFlowError, match=f"Project uses Box {version}"):
+        cli.run(args)
+    assert config.read_text() == original
 
 
 def test_box_counter_counts_content_commits_and_ignores_its_own_commit(tmp_path):

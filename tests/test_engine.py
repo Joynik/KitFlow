@@ -43,6 +43,20 @@ def test_file_lifecycle_manual_config_edit_and_once(tmp_path):
     assert (tmp_path / "PROJECT.md").read_text() == "My project"
 
 
+def test_dotenv_stays_user_owned_with_a_managed_template(tmp_path):
+    path = tmp_path / ".env"
+    initial = b"EXAMPLE=1\n"
+    apply(make_plan(tmp_path, {"local-env": Artifact("local-env", ".env", initial)}), {})
+    assert path.read_bytes() == initial
+
+    replacement = {"local-env": Artifact("local-env", ".env", b"EXAMPLE=2\n")}
+    for selected in (["python"], []):
+        result = make_plan(tmp_path, replacement, selected)
+        assert not result.changes
+        apply(result, {})
+        assert path.read_bytes() == initial
+
+
 @pytest.mark.parametrize("path", ["ruff.toml", "nested/ruff.toml"])
 def test_conflicts_and_persistent_exclusion(tmp_path, path):
     (tmp_path / path).parent.mkdir(exist_ok=True)

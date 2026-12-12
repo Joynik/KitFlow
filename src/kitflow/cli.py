@@ -245,6 +245,7 @@ def run(args: argparse.Namespace) -> int:
     cancelled = "Cancelled. No files were changed."
     if command == "update":
         warn_box_schema(catalog.root)
+    if command in {"init", "update"} and exists:
         if catalog.version and catalog.version < applied_version:
             raise KitFlowError(f"Project uses Box {applied_version}; refresh the local Box first")
         previous = document.get("migrated_box_version", 0)
@@ -272,9 +273,9 @@ def run(args: argparse.Namespace) -> int:
             config_snapshot = read_file(root / CONFIG)
             document = parse_config(root, config_snapshot)
             console.print("Box migration applied.")
-            cancelled = "Update cancelled. The Box migration remains applied."
-        if catalog.version > applied_version:
-            console.print(f"Project Box: {applied_version} → {catalog.version}")
+            cancelled = "Cancelled. The Box migration remains applied."
+    if command == "update" and catalog.version > applied_version:
+        console.print(f"Project Box: {applied_version} → {catalog.version}")
     action = "files"
     if command == "update" and not args.yes and sys.stdin.isatty():
         action = choose_action(
@@ -351,7 +352,7 @@ def run(args: argparse.Namespace) -> int:
         config_snapshot=config_snapshot,
         reclaim_mise=frozenset(previously_excluded.difference(excluded)),
     )
-    if catalog.version and command == "update":
+    if catalog.version and command in {"init", "update"}:
         result.box_version = catalog.version
     console.print(f"Project: {root}", markup=False)
     console.print(f"Box: {catalog.root}", markup=False)

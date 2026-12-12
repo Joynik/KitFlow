@@ -4,6 +4,7 @@ import itertools
 import json
 import re
 import tomllib
+from dataclasses import replace
 from pathlib import Path
 
 from kitflow import mise
@@ -14,6 +15,7 @@ from kitflow.engine import (
     is_excluded,
     load_config,
     plan,
+    preview_files,
     read_file,
     resolve_file_directories,
 )
@@ -222,10 +224,13 @@ def configuration_issues(
     if not (project / CONFIG).exists() and not (project / CONFIG).is_symlink():
         return issues
     document = None
+    project_plan = None
     try:
         document = load_config(project)
         if catalog is not None:
-            plan(project, catalog, document["selection"].get("components", []), document)
+            project_plan = plan(
+                project, catalog, document["selection"].get("components", []), document
+            )
     except errors as error:
         issues.append((project / CONFIG, str(error)))
     if document is not None and catalog is not None:
@@ -258,6 +263,13 @@ def configuration_issues(
                 issues.append((project / artifact.path, str(error)))
     path = project / "mise.toml"
     try:
+        if project_plan is not None:
+            changes = [
+                change for change in project_plan.changes if change.artifact.path == "mise.toml"
+            ]
+            if updated := preview_files(replace(project_plan, changes=changes)).get("mise.toml"):
+                assert isinstance(updated[1], bytes)
+                mise.parse(updated[1].decode())
         content = read_file(path)
         if content is not None:
             text = content.decode("utf-8")
