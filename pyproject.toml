@@ -1,6 +1,6 @@
 [project]
 name = "kitflow"
-version = "0.21.4"
+version = "0.21.5"
 description = "Declarative project standards and composed mise tasks"
 requires-python = ">=3.14"
 license = "Apache-2.0"
