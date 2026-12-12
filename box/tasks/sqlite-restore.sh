@@ -24,7 +24,7 @@ SQLITE_DATABASE_PATH=$1
 [ ! -L "$SQLITE_DATABASE_PATH" ] || { echo "Refusing to replace a SQLite symbolic link" >&2; exit 2; }
 [ ! -e "$SQLITE_DATABASE_PATH-wal" ] && [ ! -e "$SQLITE_DATABASE_PATH-shm" ] || { echo "Stop the SQLite application and checkpoint its WAL before restoring" >&2; exit 2; }
 temporary=$(mktemp "$(dirname "$SQLITE_DATABASE_PATH")/.kitflow-restore.XXXXXX")
-trap '\''rm -f "$temporary" "$temporary-wal" "$temporary-shm"'\'' EXIT HUP INT TERM
+trap '\''rm -f "$temporary" "$temporary-journal" "$temporary-wal" "$temporary-shm"'\'' EXIT HUP INT TERM
 # A new transaction fails if the dump ended before COMMIT.
 sqlite3 -bail "$temporary" ".read /dev/stdin" "BEGIN; ROLLBACK;" || exit 1
 [ -s "$temporary" ] || { echo "Refusing to restore an empty SQLite database" >&2; exit 1; }
@@ -44,7 +44,7 @@ else
 [ ! -L "$SQLITE_DATABASE_PATH" ] || { echo "Refusing to replace a SQLite symbolic link" >&2; exit 2; }
 [ ! -e "$SQLITE_DATABASE_PATH-wal" ] && [ ! -e "$SQLITE_DATABASE_PATH-shm" ] || { echo "Stop the SQLite application and checkpoint its WAL before restoring" >&2; exit 2; }
 temporary=$(mktemp "$(dirname "$SQLITE_DATABASE_PATH")/.kitflow-restore.XXXXXX")
-trap 'rm -f "$temporary" "$temporary-wal" "$temporary-shm"' EXIT HUP INT TERM
+trap 'rm -f "$temporary" "$temporary-journal" "$temporary-wal" "$temporary-shm"' EXIT HUP INT TERM
 # A new transaction fails if the dump ended before COMMIT.
 sqlite3 -bail "$temporary" ".read /dev/stdin" "BEGIN; ROLLBACK;" < "$input" || exit 1
 [ -s "$temporary" ] || { echo "Refusing to restore an empty SQLite database" >&2; exit 1; }

@@ -162,6 +162,7 @@ def test_sqlite_backup_restore_preserves_data_and_refuses_overwrites(tmp_path, t
         b"",
         content.rsplit(b"COMMIT;", 1)[0],
         b"CREATE TABLE first(x); BEGIN; CREATE TABLE second(y);",
+        b"PRAGMA journal_mode=PERSIST; CREATE TABLE first(x); BEGIN; CREATE TABLE second(y);",
     ):
         backup.write_bytes(broken)
         run("restore", 1)

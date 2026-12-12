@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.21.7 — 2026-12-12
+
+### Fixed
+
+- Remove temporary SQLite rollback journals after native and Docker restores.
+
 ## 0.21.6 — 2026-12-12
 
 ### Fixed
