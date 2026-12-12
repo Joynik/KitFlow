@@ -8,13 +8,30 @@ from kitflow.catalog import Artifact, KitFlowError
 
 MARKER = re.compile(r"^# kitflow:(begin|end) ([A-Za-z0-9_.:-]+)\s*$", re.MULTILINE)
 DEFAULT_SECTIONS = ("vars", "env", "settings", "task_config")
-HEADER = re.compile(r"^\s*\[.*\]\s*(?:#.*)?$", re.MULTILINE)
+HEADER = re.compile(r"^[ \t]*\[.*\][ \t]*(?:#.*)?\r?$", re.MULTILINE)
+TOKENS = re.compile(
+    r"""#[^\n]*"""
+    r"""|'''(?s:.*?)'{3,5}"""
+    r'|"""(?:[^"\\]++|\\[\s\S]|"(?!""))*"{3,5}'
+    r"""|'[^'\n]*'"""
+    r'|"(?:[^"\\\n]++|\\.)*"'
+)
+
+
+def structural_text(text: str) -> str:
+    """Hide multiline values while retaining all offsets into the original TOML."""
+
+    def mask(match: re.Match[str]) -> str:
+        token = match[0]
+        return "x" * len(token) if "\n" in token else token
+
+    return TOKENS.sub(mask, text)
 
 
 def blocks(text: str) -> dict[str, tuple[int, int, str]]:
     result = {}
     opened = None
-    for match in MARKER.finditer(text):
+    for match in MARKER.finditer(structural_text(text)):
         direction, identity = match.groups()
         if direction == "begin":
             if opened or identity in result:
@@ -98,7 +115,7 @@ def validate_span(text: str, artifact: Artifact, span: tuple[int, int, str]):
     else:
         if set(payload) != {artifact.key}:
             raise KitFlowError(f"Environment markers must wrap exactly {artifact.key}")
-        headers = list(HEADER.finditer(text[: span[0]]))
+        headers = list(HEADER.finditer(structural_text(text[: span[0]])))
         if not headers or not re.fullmatch(r"\[env\][ \t]*(?:#.*)?", headers[-1].group().strip()):
             raise KitFlowError("Managed environment entries must be inside a plain [env] table")
 
@@ -120,7 +137,7 @@ def replace(text: str, artifact: Artifact, content: bytes | None) -> str:
         return text
     if artifact.kind == "task":
         return text + ("\n" if text else "") + wrapped
-    match = re.search(r"^\[env\][ \t]*(?:#.*)?(?:\r?\n|$)", text, re.MULTILINE)
+    match = re.search(r"^\[env\][ \t]*(?:#.*)?(?:\r?\n|$)", structural_text(text), re.MULTILINE)
     if match:
         prefix = text[: match.end()]
         if not prefix.endswith("\n"):
@@ -131,8 +148,7 @@ def replace(text: str, artifact: Artifact, content: bytes | None) -> str:
     return text + ("\n" if text else "") + "[env]\n" + wrapped
 
 
-def collision(text: str, artifact: Artifact) -> bool:
-    data = parse(text)
+def collision(data: dict, artifact: Artifact) -> bool:
     section = "tasks" if artifact.kind == "task" else "env"
     return artifact.key in data.get(section, {})
 

@@ -185,8 +185,8 @@ to use.
 Use `db:backup FILE` and `db:restore FILE` for SQLite or PostgreSQL. Defaults are
 `database_backup_file` and `database_restore_file`. Backups refuse to overwrite existing files.
 **Stop application writes before restoring and use trusted SQL.** Restore replaces data. SQLite
-stages restores in a temporary database and refuses pending WAL files. PostgreSQL restores in a
-transaction.
+stages restores in a temporary database. It refuses pending WAL files, empty output files and SQL
+dumps that leave a transaction open. PostgreSQL restores in a transaction.
 
 - **SQLite.** With `SQLITE_MODE="local"`, set `SQLITE_DATABASE_PATH` to an absolute path or a path
   relative to mise.toml. `db:prepare` creates a new file and accepts initial SQL via

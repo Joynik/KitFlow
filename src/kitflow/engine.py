@@ -240,6 +240,9 @@ def plan(
     for identity, record in records.items():
         if identity.split("/", 1)[0] in creation_only:
             record["once"] = True
+    desired_paths = {
+        item.path for item in desired.values() if item.kind in {"file", "symlink", "block"}
+    }
     candidates = dict(desired)
     for identity, record in records.items():
         if reset and identity not in desired:
@@ -274,7 +277,13 @@ def plan(
     if excluded_paths or "excluded_paths" in state:
         state["excluded_paths"] = sorted(excluded_paths)
     result.document.setdefault("selection", {})["excluded"] = sorted(excluded)
+    mise_data = None
+    spans = {}
     for identity, artifact in candidates.items():
+        if identity not in desired and artifact.path in desired_paths:
+            # A replacement ID now owns this path. Retire only the previous record.
+            result.changes.append(Change(artifact, None, None, "forget"))
+            continue
         if reset and artifact.path == ".env":
             continue
         if is_excluded(artifact, excluded, excluded_paths) and (
@@ -337,15 +346,17 @@ def plan(
         if artifact.kind in {"task", "env"}:
             assert not isinstance(current_file, str)
             text = (current_file or b"").decode()
-            mise.parse(text)
-            span = mise.blocks(text).get(identity)
+            if mise_data is None:
+                mise_data = mise.parse(text)
+                spans = mise.blocks(text)
+            span = spans.get(identity)
             if span:
                 mise.validate_span(text, artifact, span)
                 current = span[2].encode()
             else:
                 current = None
                 if target and identity in reclaim_mise:
-                    if mise.collision(text, artifact):
+                    if mise.collision(mise_data, artifact):
                         result.changes.append(
                             Change(
                                 artifact,
@@ -357,7 +368,7 @@ def plan(
                         )
                         continue
                     record = None
-                if record or mise.collision(text, artifact):
+                if record or mise.collision(mise_data, artifact):
                     result.changes.append(
                         Change(
                             artifact,
@@ -510,7 +521,8 @@ def atomic_write(path: Path, content: bytes | str, mode: int | None = None):
                 stream.write(content)
                 stream.flush()
                 os.fsync(stream.fileno())
-            os.chmod(temporary, mode if mode is not None else 0o644)
+            default_mode = 0o600 if path.name == ".env" else 0o644
+            os.chmod(temporary, mode if mode is not None else default_mode)
         os.replace(temporary, path)
     finally:
         Path(temporary).unlink(missing_ok=True)

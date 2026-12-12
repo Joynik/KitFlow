@@ -156,11 +156,17 @@ def test_sqlite_backup_restore_preserves_data_and_refuses_overwrites(tmp_path, t
     run("restore")
     with sqlite3.connect(database) as connection:
         assert connection.execute("SELECT value FROM item").fetchone() == ("original",)
-    backup.write_text("invalid SQL;")
     before = database.read_bytes()
-    run("restore", 1)
-    assert database.read_bytes() == before
-    assert not list(tmp_path.glob(".kitflow-restore.*"))
+    for broken in (
+        b"invalid SQL;",
+        b"",
+        content.rsplit(b"COMMIT;", 1)[0],
+        b"CREATE TABLE first(x); BEGIN; CREATE TABLE second(y);",
+    ):
+        backup.write_bytes(broken)
+        run("restore", 1)
+        assert database.read_bytes() == before
+        assert not list(tmp_path.glob(".kitflow-restore.*"))
     backup.write_bytes(content)
     Path(str(database) + "-wal").touch()
     run("restore", 2)
@@ -664,3 +670,19 @@ def test_python_path_settings_resolve_sources_from_project_root(tmp_path, overri
     assert tests_value == (
         str(backend / "external tests") if override == "dotenv" else "test files"
     )
+
+
+def test_env_local_creates_private_copy(tmp_path):
+    example = tmp_path / ".env.example"
+    example.write_text("KEY=example\n")
+    artifact = Catalog(BOX).render(["env-example"])["task.env:local"]
+    assert isinstance(artifact.content, bytes)
+    script = tomllib.loads(artifact.content.decode())["tasks"]["env:local"]["run"]
+    command = ["/bin/sh", "-c", script]
+    subprocess.run(command, cwd=tmp_path, umask=0, check=True)
+    local = tmp_path / ".env"
+    assert local.stat().st_mode & 0o777 == 0o600
+    assert local.read_bytes() == example.read_bytes()
+    local.write_text("KEY=local\n")
+    assert subprocess.run(command, cwd=tmp_path).returncode == 2
+    assert local.read_text() == "KEY=local\n"

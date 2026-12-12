@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+## 0.21.6 — 2026-12-12
+
+### Fixed
+
+- Refuse SQLite restores that produce an empty file or leave a transaction open.
+- Preserve files when another Box entry takes over the same path.
+- Ignore headers and management markers inside multiline TOML strings and handle consecutive managed
+  environment entries correctly.
+- Reuse parsed mise settings and management markers when planning task and environment changes.
+
+### Security
+
+- Restrict newly created `.env` files to their owner in KitFlow and the Box `env:local` task.
+
 ## 0.21.5 — 2026-12-12
 
 ### Fixed

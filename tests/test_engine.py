@@ -288,3 +288,60 @@ def test_exclusion_uses_internal_path_for_files_with_the_same_name(tmp_path):
     apply(result, {})
     assert local.read_text() == "custom"
     assert (tmp_path / "two/settings.toml").read_text() == "updated"
+
+
+@pytest.mark.parametrize("new_content", [b"original", b"updated"])
+def test_replacement_id_never_deletes_desired_path(tmp_path, new_content):
+    old = Artifact("old", "ruff.toml", b"original")
+    apply(make_plan(tmp_path, {"old": old}), {})
+    new = Artifact("new", old.path, new_content)
+    result = make_plan(tmp_path, {"new": new})
+    for change in result.changes:
+        assert change.operation != "delete"
+        change.decision = "apply"
+    apply(result, {})
+    assert (tmp_path / old.path).read_bytes() == new_content
+    assert set(load_config(tmp_path)["state"]["artifacts"]) == {"new"}
+    assert not make_plan(tmp_path, {"new": new}).changes
+
+
+@pytest.mark.parametrize("quotes", ["'" * 3, '"' * 3])
+def test_multiline_task_does_not_define_env_or_markers(tmp_path, quotes):
+    path = tmp_path / "mise.toml"
+    original = (
+        f"# {quotes} in a comment\n[tasks.mine]\nrun = {quotes}\n"
+        f"[env]\n# kitflow:begin env.NAME\nhello\n{quotes}\n"
+    )
+    path.write_text(original)
+    env = Artifact("env.NAME", "mise.toml", b'NAME = "value"\n', kind="env", key="NAME")
+    apply(make_plan(tmp_path, {env.id: env}), {})
+    assert path.read_text().startswith(original)
+    assert tomllib.loads(path.read_text())["env"] == {"NAME": "value"}
+    assert not make_plan(tmp_path, {env.id: env}).changes
+
+
+def test_new_dotenv_is_private(tmp_path):
+    apply(make_plan(tmp_path, {"local": Artifact("local", ".env", b"")}), {})
+    assert (tmp_path / ".env").stat().st_mode & 0o777 == 0o600
+
+
+def test_plan_parses_unchanged_mise_once(tmp_path, monkeypatch):
+    from kitflow import mise
+
+    artifacts = {
+        key: Artifact(key, "mise.toml", f'{key} = "1"\n'.encode(), kind="env", key=key)
+        for key in ("FIRST", "SECOND")
+    }
+    apply(make_plan(tmp_path, artifacts), {})
+    original = (tmp_path / "mise.toml").read_text()
+    calls = []
+    parse = mise.parse
+
+    def count(text):
+        if text == original:
+            calls.append(text)
+        return parse(text)
+
+    monkeypatch.setattr(mise, "parse", count)
+    assert not make_plan(tmp_path, artifacts).changes
+    assert calls == [original]

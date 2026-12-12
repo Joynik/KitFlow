@@ -25,7 +25,9 @@ SQLITE_DATABASE_PATH=$1
 [ ! -e "$SQLITE_DATABASE_PATH-wal" ] && [ ! -e "$SQLITE_DATABASE_PATH-shm" ] || { echo "Stop the SQLite application and checkpoint its WAL before restoring" >&2; exit 2; }
 temporary=$(mktemp "$(dirname "$SQLITE_DATABASE_PATH")/.kitflow-restore.XXXXXX")
 trap '\''rm -f "$temporary" "$temporary-wal" "$temporary-shm"'\'' EXIT HUP INT TERM
-sqlite3 -bail "$temporary"
+# A new transaction fails if the dump ended before COMMIT.
+sqlite3 -bail "$temporary" ".read /dev/stdin" "BEGIN; ROLLBACK;" || exit 1
+[ -s "$temporary" ] || { echo "Refusing to restore an empty SQLite database" >&2; exit 1; }
 [ "$(sqlite3 -readonly "$temporary" '\''PRAGMA integrity_check;'\'')" = ok ] || { echo "Restored SQLite database failed integrity checking" >&2; exit 1; }
 if [ -f "$SQLITE_DATABASE_PATH" ]; then
     case "$(uname -s)" in
@@ -43,7 +45,9 @@ else
 [ ! -e "$SQLITE_DATABASE_PATH-wal" ] && [ ! -e "$SQLITE_DATABASE_PATH-shm" ] || { echo "Stop the SQLite application and checkpoint its WAL before restoring" >&2; exit 2; }
 temporary=$(mktemp "$(dirname "$SQLITE_DATABASE_PATH")/.kitflow-restore.XXXXXX")
 trap 'rm -f "$temporary" "$temporary-wal" "$temporary-shm"' EXIT HUP INT TERM
-sqlite3 -bail "$temporary" < "$input"
+# A new transaction fails if the dump ended before COMMIT.
+sqlite3 -bail "$temporary" ".read /dev/stdin" "BEGIN; ROLLBACK;" < "$input" || exit 1
+[ -s "$temporary" ] || { echo "Refusing to restore an empty SQLite database" >&2; exit 1; }
 [ "$(sqlite3 -readonly "$temporary" 'PRAGMA integrity_check;')" = ok ] || { echo "Restored SQLite database failed integrity checking" >&2; exit 1; }
 if [ -f "$SQLITE_DATABASE_PATH" ]; then
     case "$(uname -s)" in
