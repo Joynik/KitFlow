@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+## 0.22.0 — 2026-12-13
+
+### Added
+
+- Choose English (default), Russian or Ukrainian for menus, command help and offline instructions.
+- Open settings with F2 to customize colors, recommendations, diff display and backup retention.
+- Review project history and undo the latest KitFlow change from a local backup.
+- Search files and control ownership of individual files and mise blocks.
+
+### Changed
+
+- Compare conflicting files side by side before applying the Box version, skipping the update or
+  taking ownership.
+- Refresh the managed standard Box on the first interactive launch, init or update after a Homebrew
+  upgrade. Preserve personal overrides and linked Boxes.
+- Ask for confirmation before removing dependencies during reconfiguration.
+
 ## 0.21.7 — 2026-12-12
 
 ### Fixed
