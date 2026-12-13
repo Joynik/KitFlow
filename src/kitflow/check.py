@@ -156,14 +156,18 @@ def validate_syntax(path: Path, suffix: str | None = None, mode: str | None = No
 
 
 def configuration_issues(
-    box: Path, project: Path, *, standard: Path | None = None, check_standard: bool = True
+    box: Path,
+    project: Path | None = None,
+    *,
+    standard: Path | None = None,
+    check_standard: bool = True,
 ) -> list[tuple[Path, str]]:
     issues = []
     personal, installed = layer_paths(box)
     default = standard if standard is not None else installed
     if check_standard and default is not None and default.is_dir():
         directory = default.resolve()
-        issues.extend(configuration_issues(directory, directory, check_standard=False))
+        issues.extend(configuration_issues(directory, check_standard=False))
     catalog = None
     errors = (KitFlowError, OSError, ValueError, TypeError)
     layers = tuple(layer.resolve() for layer in (default, personal) if layer is not None)
@@ -221,6 +225,8 @@ def configuration_issues(
                     validate_syntax(target, suffix, template_mode(target, layers, rules))
                 except errors as error:
                     issues.append((target, str(error)))
+    if project is None:
+        return issues
     if not project.is_dir():
         issues.append((project, tr("Project directory does not exist")))
         return issues

@@ -47,6 +47,20 @@ def test_update_replaces_standard_and_preserves_user_files_and_projects(boxes, t
     assert (project / "ruff.toml").read_text() == "Project"
 
 
+def test_refresh_preserves_user_settings_in_box_root(boxes):
+    destination, _ = boxes
+    root = settings.box_path()
+    shutil.copytree(destination, root)
+    settings.save_settings(settings.defaults())
+    path = settings.settings_path()
+    before = path.read_bytes()
+
+    assert cli.run(cli.parser().parse_args(["refresh"])) == 0
+    assert (root / "standard/templates/ruff.toml").read_text() == "line-length = 120\n"
+    assert path.read_bytes() == before
+    assert any(file == path for file, _ in configuration_issues(root, root))
+
+
 def test_declining_update_keeps_entire_box(boxes):
     destination, _ = boxes
     before = box_update.snapshot(destination)

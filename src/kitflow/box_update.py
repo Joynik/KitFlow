@@ -99,7 +99,7 @@ def snapshot_user(root: Path) -> dict[str, bytes | str]:
 
 
 def validate_update(destination: Path, incoming: Path):
-    issues = configuration_issues(destination, destination, standard=incoming)
+    issues = configuration_issues(destination, standard=incoming)
     if issues:
         raise KitFlowError(
             tr("Invalid standard box update:")
