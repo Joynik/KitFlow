@@ -823,6 +823,8 @@ class FileBrowser(KitFlowApp[str | None]):
         self.rows = rows
         self.selected = selected
         self.visible_keys = []
+        self.paths = dict(rows)
+        self.layout_width = 0
 
     def compose(self):
         with Vertical(id="browser"):
@@ -844,19 +846,21 @@ class FileBrowser(KitFlowApp[str | None]):
 
     def on_resize(self, event: Resize):
         if (
-            self.query("#filetable")
+            self.layout_width
+            and event.size.width != self.layout_width
             and not isinstance(self.screen, ModalScreen)
-            and self.visible_keys
         ):
             self.rows.scroll = self.query_one(DataTable).scroll_y
-            self.populate()
+            self.populate(event.size.width)
 
-    def populate(self):
+    def populate(self, width=None):
         table = self.query_one(DataTable)
-        table.clear(columns=True)
-        table.add_columns(tr("File"), tr("Component"), tr("Management"), tr("Status"))
+        self.layout_width = width or self.size.width
+        headers = [Text(tr(name)) for name in ("File", "Component", "Management", "Status")]
+        widths = [label.cell_len for label in headers]
+        cells = []
+        term = self.rows.term.casefold()
         self.visible_keys = []
-        available = max(32, self.size.width - 49)
         for key, path in self.rows:
             component, owner, status, origin = self.rows.details[key]
             if not (
@@ -868,7 +872,8 @@ class FileBrowser(KitFlowApp[str | None]):
             )[self.rows.filter_index]:
                 continue
             if (
-                self.rows.term.casefold()
+                term
+                and term
                 not in " ".join([key, path, component, origin, tr(owner), tr(status)]).casefold()
             ):
                 continue
@@ -879,13 +884,28 @@ class FileBrowser(KitFlowApp[str | None]):
                 component = tr("Task") + " · " + component
             elif key.startswith("env."):
                 component = tr("Variable") + " · " + component
-            file_label, component_label = Text(path), Text(component)
-            file_label.truncate(available // 2, overflow="ellipsis")
-            component_label.truncate(available // 2, overflow="ellipsis")
-            table.add_row(
-                file_label, component_label, Text(tr(owner)), Text(tr(status), style=style), key=key
-            )
+            row = (Text(path), Text(component), Text(tr(owner)), Text(tr(status), style=style))
+            for index, cell in enumerate(row):
+                widths[index] = max(widths[index], cell.cell_len)
+            cells.append(row)
             self.visible_keys.append(key)
+
+        # Set final widths before the first paint. DataTable otherwise measures rows on idle.
+        # Reserve the browser border, padding, scrollbar and two spaces per column.
+        available = int(self.layout_width * 0.96) - 14 - sum(widths[2:])
+        if sum(widths[:2]) > available:
+            widths[0] = max(
+                headers[0].cell_len, min(widths[0], max(available // 2, available - widths[1]))
+            )
+            widths[1] = max(headers[1].cell_len, min(widths[1], available - widths[0]))
+        with self.batch_update():
+            table.clear(columns=True)
+            for label, width in zip(headers, widths, strict=True):
+                table.add_column(label, width=width)
+            for key, row in zip(self.visible_keys, cells, strict=True):
+                for index in (0, 1):
+                    row[index].truncate(widths[index], overflow="ellipsis")
+                table.add_row(*row, key=key)
         heading = f"KitFlow › {tr('Manage files')} · {tr(self.filters[self.rows.filter_index])} ({len(self.visible_keys)})"
         if self.rows.term:
             heading += " · /" + self.rows.term
@@ -902,7 +922,7 @@ class FileBrowser(KitFlowApp[str | None]):
         if index < len(self.visible_keys):
             self.selected = self.visible_keys[index]
             _, owner, _, origin = self.rows.details[self.selected]
-            text = dict(self.rows)[self.selected] + "   ID · " + self.selected
+            text = self.paths[self.selected] + "   ID · " + self.selected
             if origin:
                 text += "   " + tr("Source") + " · " + origin
             if owner == "Partial":
@@ -948,6 +968,7 @@ class ActionMenu(KitFlowApp[str | None]):
     #actions { height: 1fr; background: transparent; }
     #actions ListItem { height: auto; padding: 0 1; }
     #actions ListItem Label { width: 1fr; }
+    #actions ListItem:disabled Label { color: $text-muted; text-style: dim; }
     ListItem.-highlight { background: $panel; color: $accent; text-style: bold; }
     #actions.spaced ListItem { margin-bottom: 1; }
     #description { height: auto; min-height: 3; max-height: 4; border-top: solid $accent; }

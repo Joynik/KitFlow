@@ -98,7 +98,16 @@ def test_ownership_roundtrip(tmp_path, monkeypatch):
     config = tmp_path / "kitflow.toml"
     for user in (True, False):
         actions = iter(["ownership", "ruff", "toggle", "apply"])
-        monkeypatch.setattr(cli, "choose_action", lambda *_, actions=actions: next(actions))
+
+        def choose(_title, options, _default, actions=actions, user=user):
+            if "toggle" in dict(options):
+                labels = dict(options)
+                assert labels["compare"].startswith("Project vs. Box\n")
+                expected = "Keep as user-owned" if user else "Restore KitFlow management"
+                assert labels["toggle"].startswith(expected + "\n")
+            return next(actions)
+
+        monkeypatch.setattr(cli, "choose_action", choose)
         assert run(tmp_path, "update") == 0
         assert ('excluded = ["ruff.toml"]' in config.read_text()) == user
 
@@ -223,8 +232,7 @@ def test_return_to_root_after_file_browser(tmp_path, monkeypatch, command):
     def choose(title, options, default):
         if title.startswith("KitFlow"):
             assert "→" not in title
-            assert "Project is up to date" in title
-            assert "current" in dict(options)
+            assert dict(options)["current"] == "Update project · Project is up to date"
             defaults.append(default)
         return next(steps)
 
@@ -317,3 +325,46 @@ def test_cancel_file_ownership_returns_to_actions(tmp_path, monkeypatch):
     assert run(tmp_path, "update") == 0
     assert defaults[-2:] == ["toggle", "ruff"]
     assert before == (tmp_path / "kitflow.toml").read_bytes()
+
+
+@pytest.mark.asyncio
+async def test_file_table_widths_are_ready_on_mount_and_resize():
+    from textual.widgets import DataTable
+
+    from kitflow.menus import FileRows
+    from kitflow.tui import FileBrowser
+
+    settings.prefs["interface.language"] = "ru"
+    rows = FileRows()
+    for i in range(27):
+        key = f"task.{i}"
+        rows.append((key, "long-directory/long-file-name.toml"))
+        rows.details[key] = ("build-package", "Creation-only", "unchanged", "")
+    app = FileBrowser(rows, "task.10")
+    async with app.run_test(size=(156, 42)) as pilot:
+        table = app.query_one(DataTable)
+        columns = list(table.columns.values())
+        assert all(not column.auto_width for column in columns)
+        assert columns[0].width == len(rows[0][1])
+        assert columns[2].width >= len("Создаётся один раз")
+        await pilot.resize_terminal(74, 32)
+        await pilot.pause()
+        assert list(table.columns.values())[0].width < columns[0].width
+        assert table.cursor_row == 10
+        await pilot.resize_terminal(156, 42)
+        await pilot.pause()
+        assert list(table.columns.values())[0].width == columns[0].width
+
+
+@pytest.mark.asyncio
+async def test_current_update_is_muted_and_skipped():
+    app = ActionMenu(
+        "KitFlow · test",
+        [("current", "Update project · Project is up to date"), ("exit", "Exit")],
+        "exit",
+    )
+    async with app.run_test() as pilot:
+        muted = app.query_one("#actions ListItem:disabled Label", Label)
+        assert muted.styles.text_style.dim
+        await pilot.press("up", "enter")
+    assert app.return_value == "exit"

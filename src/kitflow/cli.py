@@ -293,9 +293,8 @@ def interactive_menu(args):
                 if not pending:
                     options[0] = (
                         "current",
-                        options[0][1].splitlines()[0] + "\n" + tr("No files need updating."),
+                        options[0][1].splitlines()[0] + " · " + tr("Project is up to date"),
                     )
-                    title += "\n" + tr("Project is up to date")
                 elif prefs["update.show_summary"]:
                     title += "\n" + menus.summary(preview)
                     if any(c.conflict for c in preview.changes):

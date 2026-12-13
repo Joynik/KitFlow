@@ -132,11 +132,33 @@ def manage(result, catalog, choose, compare):
         origin, alternate = sources.get(selected, ("", None))
         actions = []
         if item.kind in ("file", "symlink"):
-            actions.append(("compare", tr("Compare")))
+            actions.append(
+                (
+                    "compare",
+                    description(
+                        "Project vs. Box",
+                        "Compare the project file with the version KitFlow would apply.",
+                    ),
+                )
+            )
         if alternate:
-            actions.append(("standard", tr("Compare with standard")))
+            actions.append(
+                (
+                    "standard",
+                    description(
+                        "Personal vs. standard Box",
+                        "Compare the personal template with the standard template. The project file is not included.",
+                    ),
+                )
+            )
         if not item.once and selected not in detached:
-            actions.append(("toggle", tr("Resume management" if owned else "Keep as user-owned")))
+            toggle = "Restore KitFlow management" if owned else "Keep as user-owned"
+            hint = (
+                "Return this artifact to KitFlow. Review differences before applying."
+                if owned
+                else "Stop managing this item until you return it in Manage files."
+            )
+            actions.append(("toggle", description(toggle, hint)))
         action = "back"
         heading = f"{tr('Manage files')} › {item.path} › {selected}"
         while True:
@@ -148,7 +170,11 @@ def manage(result, catalog, choose, compare):
                 Comparison(heading, item.content, read_entry(alternate), standard=True).run()
             elif action == "toggle":
                 candidate = ownership_plan(result, catalog, item, owned)
-                title = heading + " › " + tr("Resume management" if owned else "Keep as user-owned")
+                title = (
+                    heading
+                    + " › "
+                    + tr("Restore KitFlow management" if owned else "Keep as user-owned")
+                )
                 if owned:
                     for change in candidate.changes:
                         if item.kind != "block":
