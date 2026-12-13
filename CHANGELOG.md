@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.23.1 — 2026-12-13
+
+### Fixed
+
+- Prevent Box refresh from treating user settings in `kitflow.toml` as project configuration.
+
 ## 0.23.0 — 2026-12-13
 
 ### Changed
