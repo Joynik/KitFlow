@@ -1,6 +1,6 @@
 schema = 1
 migrated_box_version = 1
-box_version = 14
+box_version = 16
 
 [selection]
 components = ["python", "ruff", "ty", "vulture", "deptry", "nuitka", "rumdl", "pytest", "env-example", "agents"]
@@ -52,7 +52,7 @@ once = false
 path = "ty.toml"
 kind = "file"
 key = ""
-sha256 = "088c51794d0b18f15f75a5a0a7893245b750820386ff46fa75c653e0f6759b7f"
+sha256 = "359de132aced326c4939863121613fd316dd79ef94234b887ba1ba8beb35eddc"
 once = false
 
 [state.artifacts.pytest]
