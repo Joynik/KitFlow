@@ -1,11 +1,10 @@
 [project]
 name = "kitflow"
-version = "0.22.0"
+version = "0.23.0"
 description = "Declarative project standards and composed mise tasks"
 requires-python = ">=3.14"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
-authors = [{ name = "Joynik", email = "joynik@gmail.com" }]
 dependencies = [
   "certifi>=2026.11.20",
   "rich>=15.0.0",
@@ -40,11 +39,11 @@ known_first_party = ["kitflow"]
 [tool.deptry.package_module_name_map]
 nuitka = "nuitka"
 
-[tool.uv.build-backend]
-source-include = ["README.md"]
-
 [tool.pytest.ini_options]
 asyncio_default_fixture_loop_scope = "function"
+
+[tool.uv.build-backend]
+source-include = ["README.md"]
 
 [tool.vulture]
 min_confidence = 80

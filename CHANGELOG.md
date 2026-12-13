@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+## 0.23.0 — 2026-12-13
+
+### Changed
+
+- Replace `kitflow upgrade` with `kitflow refresh` and rename the setting to
+  `update.auto_refresh_box`.
+- Require Box schema 4, explicit IDs for task fragments and environment entries, and file names for
+  file exclusions.
+- Return to the parent menu after actions. Show one description at a time and disable updates when
+  the project is current.
+- Browse files in a searchable table with ownership and status filters. Use ? for help and N, P and
+  V in comparisons.
+
 ## 0.22.0 — 2026-12-13
 
 ### Added
