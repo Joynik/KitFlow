@@ -5,6 +5,7 @@ from pathlib import Path
 from kitflow import file_blocks, manifests, mise
 from kitflow.catalog import Catalog, KitFlowError
 from kitflow.engine import CONFIG, parse_config, read_file
+from kitflow.i18n import tr
 
 
 def preview(
@@ -12,25 +13,25 @@ def preview(
 ) -> bytes:
     if kind in {"defaults", "files", "tasks", "components"}:
         if target is not None:
-            raise KitFlowError(f"show {kind} takes no target")
+            raise KitFlowError(tr("show {value1} takes no target", value1=kind))
     elif kind not in {"task", "file"} or not target:
         raise KitFlowError(
-            "Use show task NAME, show file PATH, show defaults, files, tasks or components"
+            tr("Use show task NAME, show file PATH, show defaults, files, tasks or components")
         )
     if components is None:
         snapshot = read_file(root / CONFIG)
         if snapshot is None and kind != "components":
-            raise KitFlowError("Run kitflow init first or pass --components")
+            raise KitFlowError(tr("Run kitflow init first or pass --components"))
         selected = parse_config(root, snapshot)["selection"]["components"]
     else:
         selected = [item.strip() for item in components.split(",") if item.strip()]
     if not box.is_dir():
-        raise KitFlowError("Local Box not found; run kitflow first or pass --box")
+        raise KitFlowError(tr("Local Box not found; run kitflow first or pass --box"))
     catalog = Catalog(box)
     if kind == "components":
         active = set(catalog.resolve(selected))
         return "".join(
-            f"{identity}\t{'selected' if identity in active else 'available'}\t{component.label}\n"
+            f"{identity}\t{tr('selected' if identity in active else 'available')}\t{tr(component.label)}\n"
             for identity, component in catalog.components.items()
         ).encode()
     artifacts = catalog.render(selected)
@@ -65,7 +66,13 @@ def preview(
         assert target is not None
         artifact = files.get(target)
     if artifact is None:
-        raise KitFlowError(f"No generated {kind} for the selected components: {target}")
+        raise KitFlowError(
+            tr(
+                "No generated {value1} for the selected components: {value3}",
+                value1=kind,
+                value3=target,
+            )
+        )
     content = artifact.content
     if isinstance(content, str):
         return f"symlink -> {content}\n".encode()

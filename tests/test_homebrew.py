@@ -46,6 +46,7 @@ def test_formula_preserves_standalone_runtime_and_platform_checksums():
     assert "macos-x86_64" not in result
     assert "depends_on arch: :arm64" in result
     assert 'libexec.install Dir["*"]' in result
+    assert '(libexec/".kitflow-homebrew").write version.to_s' in result
     assert 'bin.install_symlink libexec/"kitflow"' in result
 
 

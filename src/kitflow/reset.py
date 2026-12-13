@@ -12,6 +12,7 @@ import tomlkit
 from kitflow import mise
 from kitflow.catalog import KitFlowError
 from kitflow.engine import Change, Plan, preview_files, update_mise
+from kitflow.i18n import tr
 
 
 @dataclass(frozen=True)
@@ -28,11 +29,12 @@ class Edit:
     after: str
     change: Change | None = None
     hunk: Hunk | None = None
+    offsets: tuple[int, int] = (0, 0)
 
 
 def display(value: bytes | str | None) -> str:
     if isinstance(value, str):
-        return f"Symbolic link → {value}"
+        return f"{tr('Symbolic link')} → {value}"
     if value is None:
         return ""
     try:
@@ -40,7 +42,7 @@ def display(value: bytes | str | None) -> str:
             return value.decode("utf-8")
     except UnicodeError:
         pass
-    return "Binary file"
+    return tr("Binary file")
 
 
 def text_edits(before: bytes, after: bytes) -> list[Edit]:
@@ -60,13 +62,16 @@ def text_edits(before: bytes, after: bytes) -> list[Edit]:
         _, start, _, new_start, _ = modified[0]
         _, _, end, _, new_end = modified[-1]
         action = "Add" if start == end else "Remove" if new_start == new_end else "Replace"
-        location = f"after line {start}" if start == end else f"lines {start + 1}–{end}"
+        location = (
+            f"{tr('after line')} {start}" if start == end else f"{tr('lines')} {start + 1}–{end}"
+        )
         edits.append(
             Edit(
-                f"{action} · {location}",
+                f"{tr(action)} · {location}",
                 display(b"".join(old[group[0][1] : group[-1][2]])),
                 display(b"".join(new[group[0][3] : group[-1][4]])),
                 hunk=Hunk(start, end, new[new_start:new_end]),
+                offsets=(group[0][1], group[0][3]),
             )
         )
     return edits
@@ -100,7 +105,7 @@ def setting_edits(change: Change, before: str, after: str) -> list[Edit]:
         content = snippet(path, new)
         edits.append(
             Edit(
-                f"{'Add' if old is missing else 'Reset'} · {'.'.join(path)}",
+                f"{tr('Add' if old is missing else 'Reset')} · {'.'.join(path)}",
                 display(snippet(path, old)),
                 display(content),
                 change=replace(change, after=content),
@@ -124,14 +129,19 @@ def mise_edits(changes: list[Change], before: bytes | None) -> list[Edit]:
         if updated != current:
             edits.extend(setting_edits(defaults[-1], current, updated))
             if not edits:
-                edits.append(Edit("Reset · settings formatting", current, updated))
+                edits.append(Edit(tr("Reset · settings formatting"), current, updated))
     for change in changes:
         if change.artifact.kind not in {"task", "env"}:
             continue
         artifact = change.artifact
         action = "Add" if change.before is None else "Reset"
         edits.append(
-            Edit(f"{action} · {artifact.id}", display(change.before), display(change.after), change)
+            Edit(
+                f"{tr(action)} · {artifact.id}",
+                display(change.before),
+                display(change.after),
+                change,
+            )
         )
     return edits
 
@@ -202,7 +212,7 @@ def reset_files(result: Plan) -> dict[str, ResetFile]:
             action = (
                 "Add file" if before is None else "Remove file" if after is None else "Replace file"
             )
-            edits = [Edit(action, display(before), display(after))]
+            edits = [Edit(tr(action), display(before), display(after))]
         files[name] = ResetFile(changes, edits)
     return files
 
@@ -227,7 +237,11 @@ def select_reset(result: Plan, files: dict[str, ResetFile], selected: dict[str, 
                 json.loads(content)
             except ValueError as error:
                 raise KitFlowError(
-                    f"Selected changes would produce invalid JSON in {name}: {error}"
+                    tr(
+                        "Selected changes would produce invalid JSON in {value1}: {value3}",
+                        value1=name,
+                        value3=error,
+                    )
                 ) from error
         elif PurePosixPath(name).suffix == ".toml":
             try:
@@ -236,6 +250,10 @@ def select_reset(result: Plan, files: dict[str, ResetFile], selected: dict[str, 
                     mise.blocks(content.decode())
             except (ValueError, UnicodeError) as error:
                 raise KitFlowError(
-                    f"Selected changes would produce invalid TOML in {name}: {error}"
+                    tr(
+                        "Selected changes would produce invalid TOML in {value1}: {value3}",
+                        value1=name,
+                        value3=error,
+                    )
                 ) from error
     result.changes = changes

@@ -9,6 +9,7 @@ from pathlib import PurePosixPath
 import tomlkit
 
 from kitflow.catalog import KitFlowError
+from kitflow.i18n import tr
 
 
 def requirement_name(requirement: str) -> str:
@@ -29,7 +30,7 @@ def render_manifest(path: str, original: bytes, additions: tuple[bytes, ...]) ->
     try:
         document = json.loads(original) if json_format else tomlkit.parse(original.decode())
         if not isinstance(document, MutableMapping):
-            raise ValueError("expected a manifest object")
+            raise ValueError(tr("expected a manifest object"))
         for patch in additions:
             data = json.loads(patch) if json_format else tomllib.loads(patch.decode())
             if json_format:
@@ -44,7 +45,7 @@ def render_manifest(path: str, original: bytes, additions: tuple[bytes, ...]) ->
                 if "devDependencies" in data and not isinstance(
                     document.get("devDependencies", {}), MutableMapping
                 ):
-                    raise ValueError("devDependencies must be an object")
+                    raise ValueError(tr("devDependencies must be an object"))
             else:
                 requirements = data.pop("dependency-groups", {}).get("dev", [])
                 if requirements:
@@ -58,14 +59,16 @@ def render_manifest(path: str, original: bytes, additions: tuple[bytes, ...]) ->
             return (json.dumps(document, indent=2, ensure_ascii=False) + "\n").encode()
         return tomlkit.dumps(document).encode()
     except (ValueError, TypeError, AttributeError) as error:
-        raise KitFlowError(f"Cannot extend {path}: {error}") from error
+        raise KitFlowError(
+            tr("Cannot extend {value1}: {value3}", value1=path, value3=error)
+        ) from error
 
 
 def add_dev_requirements(document, requirements):
     groups = document.setdefault("dependency-groups", tomlkit.table())
     dev = groups.setdefault("dev", tomlkit.array())
     if not isinstance(dev, list):
-        raise ValueError("dependency-groups.dev must be an array")
+        raise ValueError(tr("dependency-groups.dev must be an array"))
     project = document.get("project", {})
     declared = {
         requirement_name(item) for item in project.get("dependencies", []) if isinstance(item, str)

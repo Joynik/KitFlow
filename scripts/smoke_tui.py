@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from pathlib import Path
 
 with tempfile.TemporaryDirectory() as project, tempfile.TemporaryDirectory() as executable_dir:
     executable = os.path.join(executable_dir, "kitflow")
@@ -15,6 +16,24 @@ with tempfile.TemporaryDirectory() as project, tempfile.TemporaryDirectory() as 
     guide = subprocess.run([executable, "-i"], capture_output=True, check=True, env=environment)
     assert b"Using KitFlow" in guide.stdout, guide.stdout
     assert not os.listdir(project), "Reading instructions must not create a user box"
+    for language, title, usage in (
+        ("ru", "Руководство KitFlow", "Использование"),
+        ("uk", "Посібник KitFlow", "Використання"),
+    ):
+        with tempfile.TemporaryDirectory() as config:
+            path = Path(config) / "kitflow"
+            path.mkdir()
+            (path / "kitflow.toml").write_text(f'[interface]\nlanguage = "{language}"\n')
+            for option, expected in (("-i", title), ("--help", usage)):
+                output = subprocess.run(
+                    [executable, option],
+                    capture_output=True,
+                    check=True,
+                    env={**environment, "XDG_CONFIG_HOME": config},
+                    timeout=20,
+                )
+                assert expected.encode() in output.stdout, output.stdout[:400]
+            assert not (path / "standard").exists()
     master, slave = pty.openpty()
     process = subprocess.Popen(
         [executable, "init", "--box", os.path.abspath("box"), "--project", project],

@@ -5,6 +5,7 @@ import hashlib
 import os
 import re
 import tempfile
+from contextlib import contextmanager
 from copy import deepcopy
 from dataclasses import dataclass, field, replace
 from pathlib import Path, PurePosixPath
@@ -14,6 +15,7 @@ import tomlkit
 
 from kitflow import file_blocks, manifests, mise
 from kitflow.catalog import Artifact, Catalog, KitFlowError, known_fields, safe_path
+from kitflow.i18n import tr
 
 CONFIG = "kitflow.toml"
 
@@ -25,10 +27,10 @@ def digest(content: bytes | str) -> str:
 
 def read_file(path: Path) -> bytes | None:
     if path.is_symlink():
-        raise KitFlowError(f"Symbolic links are not managed: {path.name}")
+        raise KitFlowError(tr("Symbolic links are not managed: {value1}", value1=path.name))
     if path.exists():
         if not path.is_file():
-            raise KitFlowError(f"Expected a file: {path}")
+            raise KitFlowError(tr("Expected a file: {value1}", value1=path))
         return path.read_bytes()
     return None
 
@@ -54,29 +56,29 @@ def parse_config(root: Path, content: bytes | None) -> dict:
         )
         schema = document.get("schema")
         if not isinstance(schema, int) or isinstance(schema, bool) or schema != 1:
-            raise KitFlowError("Unsupported kitflow.toml schema")
+            raise KitFlowError(tr("Unsupported kitflow.toml schema"))
         for name in ("box_version", "migrated_box_version"):
             version = document.get(name, 0)
             if not isinstance(version, int) or isinstance(version, bool) or version < 0:
-                raise KitFlowError(f"{name} must be a nonnegative integer")
+                raise KitFlowError(tr("{value0} must be a nonnegative integer", value0=name))
         selection = document["selection"]
         known_fields(selection, {"components", "excluded"}, "selection")
         for name in ("components", "excluded"):
             value = selection.get(name, [])
             if not isinstance(value, list) or any(not isinstance(x, str) for x in value):
-                raise KitFlowError(f"selection.{name} must be an array")
+                raise KitFlowError(tr("selection.{value1} must be an array", value1=name))
             if len(value) != len(set(value)):
-                raise KitFlowError(f"selection.{name} contains duplicate IDs")
+                raise KitFlowError(tr("selection.{value1} contains duplicate IDs", value1=name))
         for section in ("source", "state"):
             if not isinstance(document.get(section, {}), dict):
-                raise KitFlowError(f"{section} must be a table")
+                raise KitFlowError(tr("{value0} must be a table", value0=section))
         state = document.get("state", {})
         known_fields(state, {"artifacts", "seeded_mise_keys", "excluded_paths"}, "state")
         excluded_paths = state.get("excluded_paths", [])
         if not isinstance(excluded_paths, list) or any(
             not isinstance(path, str) for path in excluded_paths
         ):
-            raise KitFlowError("Invalid state.excluded_paths")
+            raise KitFlowError(tr("Invalid state.excluded_paths"))
         for path in excluded_paths:
             safe_path(root, path, allow_link=True)
         records = state.get("artifacts", {})
@@ -88,36 +90,36 @@ def parse_config(root: Path, content: bytes | None) -> dict:
             or any(not isinstance(part, str) for part in key)
             for key in seeded
         ):
-            raise KitFlowError("Invalid state.seeded_mise_keys")
+            raise KitFlowError(tr("Invalid state.seeded_mise_keys"))
         if not isinstance(records, dict):
-            raise KitFlowError("state.artifacts must be a table")
+            raise KitFlowError(tr("state.artifacts must be a table"))
         for identity, record in records.items():
             known_fields(
                 record, {"path", "kind", "key", "sha256", "once"}, f"state.artifacts.{identity}"
             )
             if not isinstance(record.get("path"), str):
-                raise KitFlowError(f"Invalid state record: {identity}")
+                raise KitFlowError(tr("Invalid state record: {value1}", value1=identity))
             kind = record.get("kind", "file")
             if kind not in {"file", "symlink", "block", "task", "env", "defaults"}:
-                raise KitFlowError(f"Invalid artifact kind: {identity}")
+                raise KitFlowError(tr("Invalid artifact kind: {value1}", value1=identity))
             if kind in {"task", "env", "defaults"} and record["path"] != "mise.toml":
-                raise KitFlowError("Task and environment state must target mise.toml")
+                raise KitFlowError(tr("Task and environment state must target mise.toml"))
             if kind in {"file", "symlink", "block"} and record["path"] == "mise.toml":
-                raise KitFlowError("mise.toml cannot be managed as a whole file")
+                raise KitFlowError(tr("mise.toml cannot be managed as a whole file"))
             if not isinstance(record.get("key"), str):
-                raise KitFlowError(f"Invalid key in state record: {identity}")
+                raise KitFlowError(tr("Invalid key in state record: {value1}", value1=identity))
             checksum = record.get("sha256")
             if not isinstance(checksum, str) or not re.fullmatch(r"[0-9a-f]{64}", checksum):
-                raise KitFlowError(f"Invalid sha256 in state record: {identity}")
+                raise KitFlowError(tr("Invalid sha256 in state record: {value1}", value1=identity))
             if "once" in record and not isinstance(record["once"], bool):
-                raise KitFlowError(f"Invalid once in state record: {identity}")
+                raise KitFlowError(tr("Invalid once in state record: {value1}", value1=identity))
             safe_path(root, record["path"], allow_link=kind in {"file", "symlink", "block"})
         for value in document.get("source", {}).values():
             if not isinstance(value, str):
-                raise KitFlowError("Source settings must be strings")
+                raise KitFlowError(tr("Source settings must be strings"))
         return document
     except (ValueError, KeyError, TypeError) as error:
-        raise KitFlowError(f"Invalid kitflow.toml: {error}") from error
+        raise KitFlowError(tr("Invalid kitflow.toml: {value1}", value1=error)) from error
 
 
 @dataclass
@@ -154,14 +156,21 @@ def resolve_file_directories(
         if artifact.directory_var and artifact.directory_var in variables:
             directory = variables[artifact.directory_var]
             if not isinstance(directory, str) or "{" in directory:
-                raise KitFlowError(f"{artifact.directory_var} must be a literal project directory")
+                raise KitFlowError(
+                    tr(
+                        "{value0} must be a literal project directory",
+                        value0=artifact.directory_var,
+                    )
+                )
             path = root / directory / Path(artifact.path).name
             if not path.is_relative_to(root):
-                raise KitFlowError(f"{artifact.directory_var} must point inside the project")
+                raise KitFlowError(
+                    tr("{value0} must point inside the project", value0=artifact.directory_var)
+                )
             artifact = desired[identity] = replace(artifact, path=path.relative_to(root).as_posix())
         if artifact.kind in {"file", "block", "symlink"}:
             if artifact.path in targets:
-                raise KitFlowError(f"Duplicate file target: {artifact.path}")
+                raise KitFlowError(tr("Duplicate file target: {value1}", value1=artifact.path))
             targets.add(artifact.path)
     return desired
 
@@ -257,7 +266,9 @@ def plan(
                 record.get("key", ""),
             )
         elif record["path"] != candidates[identity].path and not candidates[identity].directory_var:
-            raise KitFlowError(f"Template path changed for {identity}; detach or remove it first")
+            raise KitFlowError(
+                tr("Template path changed for {value1}; detach or remove it first", value1=identity)
+            )
     state = result.document.setdefault("state", {})
     excluded_paths = {
         path for path in state.get("excluded_paths", []) if PurePosixPath(path).name in excluded
@@ -462,7 +473,7 @@ def plan(
                     None,
                     None,
                     "cleanup-settings",
-                    reason="Remove if departing mise entries are removed: "
+                    reason=tr("Remove if departing mise entries are removed: ")
                     + ", ".join(".".join(key) for key in obsolete),
                     setting_keys=obsolete,
                 )
@@ -529,20 +540,28 @@ def atomic_write(path: Path, content: bytes | str, mode: int | None = None):
 
 
 def apply(result: Plan, source: dict):
-    descriptor = os.open(result.root, os.O_RDONLY)
+    with project_lock(result.root):
+        _apply(result, source)
+
+
+@contextmanager
+def project_lock(root):
+    descriptor = os.open(root, os.O_RDONLY)
     try:
         try:
             fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError as error:
-            raise KitFlowError("Another KitFlow command is updating this project") from error
-        _apply(result, source)
+            raise KitFlowError(tr("Another KitFlow command is updating this project")) from error
+        yield
     finally:
         os.close(descriptor)
 
 
 def _apply(result: Plan, source: dict):
     if any(change.decision == "pending" for change in result.changes):
-        raise KitFlowError("Resolve conflicts before applying; --yes does not overwrite conflicts")
+        raise KitFlowError(
+            tr("Resolve conflicts before applying; --yes does not overwrite conflicts")
+        )
     document = deepcopy(result.document)
     document["schema"] = 1
     selection = document.setdefault("selection", {})
@@ -638,16 +657,25 @@ def _apply(result: Plan, source: dict):
             else safe_path(result.root, name, allow_link=name != "mise.toml")
         )
         if read_entry(path) != before:
-            raise KitFlowError(f"{name} changed after planning; run the command again")
+            raise KitFlowError(
+                tr("{value0} changed after planning; run the command again", value0=name)
+            )
+    from kitflow.history import backup
+
+    with backup(result.root, result.snapshots, writes):
+        write_files(result.root, result.snapshots, writes)
+
+
+def write_files(root, snapshots, writes, restore_modes=None):
     changed = []
     directories = []
     modes = {}
     try:
         for name, content in writes.items():
             path = (
-                result.root / CONFIG
+                root / CONFIG
                 if name == CONFIG
-                else safe_path(result.root, name, allow_link=name != "mise.toml")
+                else safe_path(root, name, allow_link=name != "mise.toml")
             )
             missing = []
             parent = path.parent
@@ -664,11 +692,11 @@ def _apply(result: Plan, source: dict):
             if content is None:
                 path.unlink(missing_ok=True)
             else:
-                atomic_write(path, content, modes[name])
+                atomic_write(path, content, (restore_modes or modes)[name])
     except BaseException:
         for name in reversed(changed):
-            path = result.root / name
-            before = result.snapshots.get(name)
+            path = root / name
+            before = snapshots.get(name)
             if before is None:
                 path.unlink(missing_ok=True)
             else:

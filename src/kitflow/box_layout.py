@@ -7,6 +7,8 @@ from collections.abc import Generator
 from contextlib import contextmanager
 from pathlib import Path
 
+from kitflow.i18n import tr
+
 
 def present(path: Path) -> bool:
     return path.is_symlink() or path.exists()
@@ -29,7 +31,7 @@ def locked_box(root: Path) -> Generator[None]:
         try:
             fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError as error:
-            raise KitFlowError("Another KitFlow command is changing the Box") from error
+            raise KitFlowError(tr("Another KitFlow command is changing the Box")) from error
         yield
     finally:
         os.close(descriptor)
@@ -39,7 +41,7 @@ def resolve_layer(path: Path) -> Path:
     from kitflow.catalog import KitFlowError
 
     if path.is_symlink() and not path.is_dir():
-        raise KitFlowError(f"Unavailable symbolic link to Box directory: {path}")
+        raise KitFlowError(tr("Unavailable symbolic link to Box directory: {value1}", value1=path))
     return path.resolve()
 
 
@@ -70,12 +72,16 @@ def validate_links(root: Path):
                     visit(child, link)
             elif link == path:
                 if not stat.S_ISREG(info.st_mode):
-                    raise KitFlowError(f"Symbolic link target is not a file or directory: {path}")
+                    raise KitFlowError(
+                        tr("Symbolic link target is not a file or directory: {value1}", value1=path)
+                    )
                 with path.open("rb"):
                     pass
         except OSError as error:
             if link is not None:
-                raise KitFlowError(f"Unavailable symbolic link: {link} ({error})") from error
+                raise KitFlowError(
+                    tr("Unavailable symbolic link: {value1} ({value3})", value1=link, value3=error)
+                ) from error
             raise
 
     if present(root):

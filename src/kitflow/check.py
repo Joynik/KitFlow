@@ -19,6 +19,7 @@ from kitflow.engine import (
     read_file,
     resolve_file_directories,
 )
+from kitflow.i18n import tr
 
 BOX_FIELDS = {
     "steps": {"id", "label", "categories", "description", "order", "when", "when_any"},
@@ -83,14 +84,14 @@ def validate_box(root: Path, *, standard: Path | None = None) -> Catalog:
         for section, allowed in BOX_FIELDS.items():
             rows = data.get(section, [])
             if not isinstance(rows, list):
-                raise KitFlowError(f"{section} must be an array of tables")
+                raise KitFlowError(tr("{value0} must be an array of tables", value0=section))
             for index, row in enumerate(rows, 1):
                 location = f"{source}: {section}[{index}]"
                 known_fields(row, allowed, location)
                 if "description" in row and not isinstance(row["description"], str):
-                    raise KitFlowError(f"{location}.description must be a string")
+                    raise KitFlowError(tr("{value0}.description must be a string", value0=location))
                 if "empty" in row and type(row["empty"]) is not bool:
-                    raise KitFlowError(f"{location}.empty must be a boolean")
+                    raise KitFlowError(tr("{value0}.empty must be a boolean", value0=location))
     return Catalog(root, standard=standard)
 
 
@@ -103,11 +104,13 @@ def load_validation_rules(root: Path) -> dict[str, str]:
     known_fields(data, {"files"}, str(path))
     rules = data.get("files", {})
     if not isinstance(rules, dict):
-        raise KitFlowError("[files] must be a table")
+        raise KitFlowError(tr("[files] must be a table"))
     for name, mode in rules.items():
         safe_path(root, name, allow_link=True)
         if mode not in ("jsonc", "skip"):
-            raise KitFlowError(f"Invalid validation mode for {name}: expected jsonc or skip")
+            raise KitFlowError(
+                tr("Invalid validation mode for {value1}: expected jsonc or skip", value1=name)
+            )
     return rules
 
 
@@ -219,7 +222,7 @@ def configuration_issues(
                 except errors as error:
                     issues.append((target, str(error)))
     if not project.is_dir():
-        issues.append((project, "Project directory does not exist"))
+        issues.append((project, tr("Project directory does not exist")))
         return issues
     if not (project / CONFIG).exists() and not (project / CONFIG).is_symlink():
         return issues
@@ -277,7 +280,7 @@ def configuration_issues(
             for identity, span in mise.blocks(text).items():
                 prefix, _, key = identity.partition(".")
                 if prefix not in {"task", "env"} or not key:
-                    raise KitFlowError(f"Unknown managed block ID: {identity}")
+                    raise KitFlowError(tr("Unknown managed block ID: {value1}", value1=identity))
                 mise.validate_span(
                     text, Artifact(identity, "mise.toml", b"", kind=prefix, key=key), span
                 )

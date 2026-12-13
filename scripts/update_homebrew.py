@@ -64,6 +64,7 @@ class Kitflow < Formula
 
   def install
     libexec.install Dir["*"]
+    (libexec/".kitflow-homebrew").write version.to_s
     bin.install_symlink libexec/"kitflow"
   end
 

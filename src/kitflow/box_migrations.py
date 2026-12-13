@@ -6,6 +6,7 @@ from pathlib import Path
 
 from kitflow.catalog import KitFlowError
 from kitflow.engine import CONFIG, Plan, preview_files, read_file
+from kitflow.i18n import tr
 
 # Revision 1 is the baseline after retiring the initial migration.
 BASELINE = 1
@@ -14,7 +15,9 @@ MIGRATIONS: dict[int, Callable[[Plan, str], None]] = {}
 
 def require_supported_migration(required: int):
     if required > max(MIGRATIONS, default=BASELINE):
-        raise KitFlowError(f"Box requires migration {required}; upgrade KitFlow first")
+        raise KitFlowError(
+            tr("Box requires migration {value1}; upgrade KitFlow first", value1=required)
+        )
 
 
 def plan_migrations(

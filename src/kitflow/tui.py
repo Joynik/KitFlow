@@ -4,31 +4,34 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from difflib import SequenceMatcher
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 
 from rich.text import Text
 from textual import on
 from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
-from textual.events import Resize
+from textual.events import DescendantFocus, Resize
+from textual.screen import ModalScreen
 from textual.theme import Theme
-from textual.widgets import Button, Footer, Label, ListItem, ListView, SelectionList, Static
+from textual.widgets import Button, Footer, Input, Label, ListItem, ListView, SelectionList, Static
 from textual.widgets.selection_list import Selection as Choice
 
 from kitflow.catalog import Catalog, KitFlowError
+from kitflow.i18n import messages, tr
 from kitflow.reset import Edit, ResetFile
+from kitflow.settings import OPTIONS, defaults, prefs, save_settings, settings_path
 from kitflow.wizard import Step, Wizard
 
 CONTROLS_CSS = """
 * {
-    scrollbar-color: #456953;
-    scrollbar-color-hover: #699778;
-    scrollbar-color-active: #9cddb2;
-    scrollbar-background: #172019;
-    scrollbar-background-hover: #172019;
-    scrollbar-background-active: #172019;
-    scrollbar-corner-color: #172019;
+    scrollbar-color: $accent;
+    scrollbar-color-hover: $accent;
+    scrollbar-color-active: $accent;
+    scrollbar-background: $background;
+    scrollbar-background-hover: $background;
+    scrollbar-background-active: $background;
+    scrollbar-corner-color: $background;
     scrollbar-size: 1 1;
 }
 Button {
@@ -36,54 +39,370 @@ Button {
     min-width: 10;
     margin-left: 1;
     padding: 0 1;
-    background: #19251d;
-    color: #c7dece;
-    border: round #456953;
+    background: $surface;
+    color: $foreground;
+    border: round $accent;
 }
-Button:hover { background: #294536; border: round #699778; }
-Button:focus { border: round #b8e6c6; text-style: bold; }
+Button:hover { background: $panel; border: round $accent; }
+Button:focus { border: round $accent; text-style: bold; }
 Button.-primary {
-    background: #274a33;
-    color: #c1f9ce;
-    border: round #63ad76;
+    background: $panel;
+    color: $accent;
+    border: round $accent;
     text-style: bold;
 }
-Button.-primary:hover { background: #365e41; }
-Button.-primary:focus { border: round #c1f9ce; }
+Button.-primary:hover { background: $panel; }
+Button.-primary:focus { border: round $accent; }
 Button:disabled, Button:disabled:hover {
-    background: #172019;
-    color: #829187;
-    border: round #2c3d32;
+    background: $background;
+    color: $foreground;
+    border: round $accent;
     text-style: none;
 }
-Footer { background: #1b241e; }
+Footer { background: $surface; }
 Components > .selection-list--button-selected,
 Components > .selection-list--button-selected-highlighted {
-    color: #111714; background: #50fa7b; text-style: bold;
+    color: $background; background: $accent; text-style: bold;
 }
 """
 
 
-class KitFlowApp[Result](App[Result]):
+ACCENTS = {
+    "green": "#50fa7b",
+    "blue": "#60a5fa",
+    "purple": "#c084fc",
+    "orange": "#fb923c",
+    "cyan": "#22d3ee",
+    "mono": "#dddddd",
+}
+
+
+def palette(values):
+    dark = values["interface.theme"] == "dark"
+    key = values["interface.accent"]
+    color = (
+        ACCENTS[key]
+        if dark
+        else dict(
+            zip(
+                ACCENTS,
+                ["#146636", "#174da0", "#732fa1", "#a44705", "#016970", "#222222"],
+                strict=True,
+            )
+        )[key]
+    )
+    return Theme(
+        name=f"kitflow-{key}-{dark}",
+        dark=dark,
+        primary=color,
+        accent=color,
+        background=("#111714" if key == "green" else "#14161b") if dark else "#fafafa",
+        foreground="#e4eee6" if dark else "#18202a",
+        surface="#232831" if dark else "#e4eaf1",
+        panel="#394353" if dark else "#ccd6e2",
+        variables={"block-cursor-background": "#394353" if dark else "#ccd6e2"},
+    )
+
+
+class LocalFooter(Footer):
+    @staticmethod
+    def translate_key(key):
+        key.description = tr(key.description)
+
+    def compose(self):
+        for widget in super().compose():
+            if isinstance(getattr(widget, "description", None), str):
+                self.translate_key(widget)
+            yield widget
+
+
+class ConfirmDependencies(ModalScreen[bool]):
+    CSS = """
+    ConfirmDependencies { align: center middle; }
+    #confirm { width: 64; max-width: 96%; height: auto; border: round $accent; padding: 1; background: $background; }
+    #confirm Horizontal { height: 3; }
+    """
+    BINDINGS = [Binding("escape", "cancel")]
+
+    def __init__(self, names):
+        super().__init__()
+        self.names = names
+
+    def compose(self):
+        with Vertical(id="confirm"):
+            yield Static(tr("Also disable these components?") + "\n" + self.names, markup=False)
+            with Horizontal():
+                yield Button(tr("Cancel"), id="reject")
+                yield Button(tr("Continue"), id="accept")
+
+    def action_cancel(self):
+        self.dismiss(False)
+
+    @on(Button.Pressed)
+    def decide(self, event):
+        event.stop()
+        self.dismiss(event.button.id == "accept")
+
+
+class Preferences(ModalScreen[bool]):
+    CSS = """
+    Preferences { align: center middle; }
+    #preferences { width: 68; max-width: 100%; height: 95%; padding: 0 1; background: $background; border: round $accent; }
+    #preferences ListView { height: 1fr; max-height: 100%; }
+    #preferences ListItem { height: 1; padding: 0; }
+    #preferences Horizontal { height: 3; }
+    """
+    BINDINGS = [
+        Binding("escape", "discard"),
+        Binding("left", "cycle(-1)"),
+        Binding("right", "cycle(1)"),
+    ]
+
     def __init__(self):
         super().__init__()
-        self.register_theme(
-            Theme(
-                name="kitflow",
-                primary="#699778",
-                secondary="#456953",
-                accent="#9cddb2",
-                foreground="#e4eee6",
-                background="#111714",
-                surface="#19251d",
-                panel="#456953",
-                variables={
-                    "block-cursor-background": "#294536",
-                    "block-cursor-blurred-background": "#22342a",
-                },
+        self.values = prefs.copy()
+        self.snapshot = settings_path().read_bytes() if settings_path().is_file() else None
+
+    def compose(self):
+        with Vertical(id="preferences"):
+            yield Label("", id="settingTitle")
+            yield ListView(*(ListItem(Label("", markup=False)) for _ in OPTIONS), id="choices")
+            with Horizontal():
+                for key in ("defaults", "discard", "save"):
+                    yield Button("", id=key)
+
+    def on_mount(self):
+        self.preview()
+        self.query_one(ListView).focus()
+
+    def preview(self):
+        theme = palette(self.values)
+        self.app.register_theme(theme)
+        self.app.theme = theme.name
+        language = prefs["interface.language"]
+        prefs["interface.language"] = self.values["interface.language"]
+        try:
+            self.query_one("#settingTitle", Label).update(
+                tr("Settings") + " · " + tr("↑↓ Select · ← → Change · Enter Change")
             )
-        )
-        self.theme = "kitflow"
+            labels = [
+                "Language",
+                "Theme",
+                "Accent",
+                "Keyboard hints",
+                "Descriptions",
+                "Diff layout",
+                "Line numbers",
+                "Highlight words",
+                "Context lines",
+                "Refresh Box after Brew upgrade",
+                "Show summary",
+                "Show unchanged",
+                "Select recommendations",
+                "Backups",
+                "Backup limit",
+            ]
+            for row, key, label in zip(self.query("ListItem Label"), OPTIONS, labels, strict=True):
+                value = str(self.values[key])
+                display = {"en": "English", "ru": "Русский", "uk": "Українська"}.get(
+                    value, tr(value)
+                )
+                assert isinstance(row, Label)
+                row.update(f"{tr(label):32} ‹ {display} ›")
+            for button, name in zip(
+                self.query(Button), ("Defaults", tr("Cancel"), "Save"), strict=True
+            ):
+                button.label = tr(name)
+        finally:
+            prefs["interface.language"] = language
+
+    def action_cycle(self, direction=1):
+        index = self.query_one(ListView).index or 0
+        key = list(OPTIONS)[index]
+        choices = OPTIONS[key]
+        self.values[key] = choices[(choices.index(self.values[key]) + direction) % len(choices)]
+        self.preview()
+
+    @on(ListView.Selected)
+    def change(self, event):
+        event.stop()
+        self.action_cycle()
+
+    def action_discard(self):
+        self.app.theme = palette(prefs).name
+        self.dismiss(False)
+
+    @on(Button.Pressed)
+    def pressed(self, event):
+        event.stop()
+        if event.button.id == "save":
+            try:
+                if (
+                    settings_path().read_bytes() if settings_path().is_file() else None
+                ) != self.snapshot:
+                    raise KitFlowError(tr("Settings changed on disk. Reopen settings."))
+                save_settings(self.values)
+            except (KitFlowError, OSError) as error:
+                self.notify(str(error), severity="error")
+                return
+            self.dismiss(True)
+        elif event.button.id == "defaults":
+            self.values = defaults()
+            self.preview()
+        else:
+            self.action_discard()
+
+
+class Find(ModalScreen[str]):
+    CSS = "Find { align: center middle; } Find Input {width: 70%;}"
+    BINDINGS = [Binding("escape", "close")]
+
+    def compose(self):
+        yield Input(placeholder=tr("Search"))
+
+    def action_close(self):
+        self.dismiss("")
+
+    @on(Input.Submitted)
+    def submitted(self, event):
+        self.dismiss(event.value)
+
+
+class KitFlowApp[Result](App[Result]):
+    BINDINGS = [
+        Binding("f1", "guide", "Help"),
+        Binding("f2", "preferences", "Settings"),
+        Binding("slash", "find_item", "Search"),
+    ]
+    HELP = "↑/↓ Choose · Enter Select · Esc Exit"
+
+    def __init__(self):
+        super().__init__()
+        theme = palette(prefs)
+        self.register_theme(theme)
+        self.theme = theme.name
+        self.language = str(prefs["interface.language"])
+
+    def on_mount(self):
+        for footer in self.query(Footer):
+            footer.display = bool(prefs["interface.show_hints"])
+
+    def action_guide(self):
+        text = tr(self.HELP or "")
+        if isinstance(self, DiffView):
+            text += "\n" + tr("F3 next · Shift+F3 previous · F4 layout · F5 standard · F6 context")
+        if isinstance(self, ActionMenu):
+            text = self.heading + "\n" + "\n".join(label for _, label in self.options[:5])
+        self.notify(text, title=tr("Help"), timeout=9)
+
+    def action_preferences(self):
+        if not isinstance(self.screen, ModalScreen):
+            self.push_screen(Preferences(), self.preferences_saved)
+
+    async def preferences_saved(self, saved):
+        if not saved:
+            return
+        previous = self.language
+        self.language = str(prefs["interface.language"])
+        old = {value: key for key, value in messages(previous).items()}
+
+        def translate_label(text):
+            return tr(old.get(text, text))
+
+        for button in self.query(Button):
+            button.label = translate_label(str(button.label))
+        if isinstance(self, ActionMenu):
+            from kitflow.menus import update_options
+
+            if [key for key, _ in self.options] == [
+                "files",
+                "review",
+                "setup",
+                "ownership",
+                "exit",
+            ]:
+                self.options = update_options()
+                _, sep, rest = self.heading.partition(" · ")
+                self.heading = tr("Update project") + sep + rest
+            else:
+                self.options = [
+                    (key, translate_label(label) if not key.startswith("file:") else label)
+                    for key, label in self.options
+                ]
+                self.heading = translate_label(self.heading)
+            self.query_one("#title", Static).update(self.heading)
+            for widget, (_, label) in zip(self.query("#actions Label"), self.options, strict=True):
+                assert isinstance(widget, Label)
+                widget.update(self.option_label(label))
+            self.show_keys()
+        if isinstance(self, DiffView):
+            for label in self.query(".pane Label"):
+                assert isinstance(label, Label)
+                label.update(translate_label(str(label.content)))
+            if isinstance(self, ConflictView):
+                self.heading = tr("Resolve conflict") + " · " + self.heading.partition(" · ")[2]
+                self.query_one("#title", Static).update(self.heading)
+                self.query_one("#consequence", Static).update(
+                    translate_label(str(self.query_one("#consequence", Static).content))
+                )
+            if isinstance(self, ResetFiles):
+                if not self.current_file:
+                    self.query_one("#title", Static).update(tr("Review and update files"))
+                files = self.query_one("#files", Components)
+                for i, name in enumerate(self.candidates):
+                    files.replace_option_prompt_at_index(i, self.file_prompt(name))
+                count = sum(map(len, self.selected.values()))
+                self.query_one("#replace", Button).label = tr("Apply selected") + (
+                    f" ({count})" if count else ""
+                )
+            self.set_layout(self.size.width)
+        for footer in self.query(Footer):
+            footer.display = bool(prefs["interface.show_hints"])
+            footer.refresh(recompose=True)
+        if isinstance(self, Configurator):
+            self.query_one("#brand", Static).update(
+                tr("kitflow / project setup") + " · " + self.project
+            )
+            self.query_one("#back", Button).label = tr("Back")
+            self.query_one("#cancel", Button).label = tr("Cancel")
+            await self.refresh_step(self.query_one("#components", Components).highlighted or 0)
+        if isinstance(self, DiffView) and hasattr(self, "pair"):
+            self.show_diff(*self.pair)
+
+    def check_action(self, action, parameters):
+        if isinstance(self.screen, ModalScreen):
+            return False
+        if action == "find_item":
+            return isinstance(self, (ActionMenu, Configurator, ResetFiles))
+        return super().check_action(action, parameters)
+
+    def action_find_item(self):
+        def find(term):
+            if not term:
+                return
+            for choices in self.query(SelectionList):
+                if not choices.is_on_screen:
+                    continue
+                for i in range(choices.option_count):
+                    option = choices.get_option_at_index(i)
+                    if not option.disabled and term.casefold() in str(option.prompt).casefold():
+                        choices.highlighted = i
+                        choices.focus()
+                        return
+            for menu in self.query(ListView):
+                for i, label in enumerate(menu.query(Label)):
+                    if term.casefold() in str(label.content).casefold():
+                        menu.index = i
+                        menu.focus()
+                        return
+            self.notify(tr("No matches"))
+
+        self.push_screen(Find(), find)
+
+
+class SettingsApp(KitFlowApp[bool]):
+    def on_mount(self):
+        self.push_screen(Preferences(), self.exit)
 
 
 @dataclass
@@ -97,6 +416,7 @@ class Components(SelectionList[str]):
 
 
 class Configurator(KitFlowApp[Selection | None]):
+    HELP = "Space selects. → continues. ← goes back. Ctrl+S reviews the selection."
     """Navigator: one conditional step at a time, with a persistent step list."""
 
     TITLE = "KitFlow"
@@ -104,19 +424,19 @@ class Configurator(KitFlowApp[Selection | None]):
     CSS = (
         CONTROLS_CSS
         + """
-    Screen { background: #111714; color: #e4eee6; }
-    #brand { height: 3; padding: 1 3 0 3; color: #9cddb2; }
+    Screen { background: $background; color: $foreground; }
+    #brand { height: 3; padding: 1 3 0 3; color: $accent; }
     #body { height: 1fr; padding: 1 3; }
-    #steps { width: 30; margin-right: 3; background: transparent; border-right: solid #36493c; }
+    #steps { width: 30; margin-right: 3; background: transparent; border-right: solid $accent; }
     #steps ListItem { height: 3; padding: 1 1 0 1; }
-    #steps ListItem.-highlight { background: #22342a; color: #9cddb2; }
+    #steps ListItem.-highlight { background: $panel; color: $accent; }
     #right { width: 1fr; }
     #question { height: 2; text-style: bold; }
-    #hint { height: auto; max-height: 4; margin-bottom: 1; color: #a5b8aa; }
+    #hint { height: auto; max-height: 4; margin-bottom: 1; color: $foreground; }
     #components { height: 1fr; border: none; background: transparent; padding: 0; }
-    #details { height: 4; padding: 1 0; color: #a5b8aa; }
+    #details { height: auto; max-height: 6; overflow-y: auto; color: $foreground; }
     #review { height: 1fr; overflow-y: auto; }
-    #summary { height: 2; padding: 0 3; color: #a5b8aa; }
+    #summary { height: 2; padding: 0 3; color: $foreground; }
     #buttons { height: 3; padding: 0 3; align-horizontal: right; }
     """
     )
@@ -132,6 +452,8 @@ class Configurator(KitFlowApp[Selection | None]):
         self, catalog: Catalog, selected: list[str], excluded: list[str], *, existing=False
     ):
         super().__init__()
+        self.project = ""
+        self.plan_summary = None
         self.catalog = catalog
         self.model = Wizard(catalog, selected, excluded, existing=existing)
         self.steps = self.model.steps()
@@ -143,7 +465,10 @@ class Configurator(KitFlowApp[Selection | None]):
         return self.steps[self.position]
 
     def compose(self) -> ComposeResult:
-        yield Static("kitflow / project setup", id="brand")
+        yield Static(
+            tr("kitflow / project setup") + (" · " + self.project if self.project else ""),
+            id="brand",
+        )
         with Horizontal(id="body"):
             yield ListView(id="steps")
             with Vertical(id="right"):
@@ -154,10 +479,18 @@ class Configurator(KitFlowApp[Selection | None]):
                 yield Static("", id="details", markup=False)
         yield Static("", id="summary", markup=False)
         with Horizontal(id="buttons"):
-            yield Button("Cancel", id="cancel")
-            yield Button("Back", id="back")
-            yield Button("Next", variant="primary", id="next")
-        yield Footer()
+            yield Button(tr("Cancel"), id="cancel")
+            yield Button(tr("Back"), id="back")
+            yield Button(tr("Next"), variant="primary", id="next")
+        yield LocalFooter()
+
+    def on_resize(self, event: Resize):
+        for steps in self.query("#steps"):
+            steps.display = event.size.width >= 76
+        for details in self.query("#details"):
+            details.styles.max_height = 3 if event.size.height < 26 else 6
+        for brand in self.query("#brand"):
+            brand.display = event.size.height >= 22
 
     async def on_mount(self):
         await self.refresh_step()
@@ -179,7 +512,7 @@ class Configurator(KitFlowApp[Selection | None]):
                 ListItem(
                     Label(
                         Text(
-                            f"{'✓' if i < self.position else '›' if i == self.position else '·'} {step.label}"
+                            f"{'✓' if i < self.position else '›' if i == self.position else '·'} {tr(step.label)}"
                         )
                     )
                 )
@@ -195,9 +528,9 @@ class Configurator(KitFlowApp[Selection | None]):
                     choices.add_options(
                         (
                             Text(
-                                self.catalog.components[x].label
+                                tr(self.catalog.components[x].label)
                                 + (
-                                    "  · recommended"
+                                    "  · " + tr("recommended")
                                     if self.model.rows[x].get("recommended")
                                     else ""
                                 )
@@ -215,22 +548,36 @@ class Configurator(KitFlowApp[Selection | None]):
             reviewing = self.step.id == "review"
             choices.display = not reviewing
             self.query_one("#review").display = reviewing
-            self.query_one("#details").display = not reviewing
-            self.query_one("#question", Static).update(self.step.label)
+            self.query_one("#details").display = not reviewing and bool(
+                prefs["interface.show_description"]
+            )
+            self.query_one("#question", Static).update(tr(self.step.label))
             self.query_one("#hint", Static).update(
-                self.step.description
-                or (
+                tr(self.step.description)
+                or tr(
                     "Review the selection. No files have been changed."
                     if reviewing
                     else "Enter toggles a choice. Right continues; Left goes back. All recommendations are optional."
                 )
             )
-            self.query_one("#review", Static).update(self.selection_summary())
+            if reviewing:
+                summary = self.selection_summary()
+                if self.plan_summary and prefs["update.show_summary"]:
+                    try:
+                        summary += "\n\n" + self.plan_summary(sorted(self.model.chosen))
+                    except KitFlowError as error:
+                        summary += "\n\n" + str(error)
+                self.query_one("#review", Static).update(summary)
             self.query_one("#summary", Static).update(
-                f"Step {self.position + 1}/{len(self.steps)} · {len(self.model.chosen)} components selected"
+                tr(
+                    "Step {n}/{total} · {count} components selected",
+                    n=self.position + 1,
+                    total=len(self.steps),
+                    count=len(self.model.chosen),
+                )
             )
             self.query_one("#back", Button).disabled = self.position == 0
-            self.query_one("#next", Button).label = "Review files" if reviewing else "Next"
+            self.query_one("#next", Button).label = tr("Review files") if reviewing else tr("Next")
             self.query_one("#details", Static).update("")
         finally:
             self.refreshing = False
@@ -263,7 +610,7 @@ class Configurator(KitFlowApp[Selection | None]):
             for group, entries in groups.items()
             if entries
             for choice in [
-                Choice(Text(group, style="bold"), f"heading:{group}", disabled=True),
+                Choice(Text(tr(group), style="bold"), f"heading:{group}", disabled=True),
                 *(
                     Choice(Text(label), f"restore:{identity}")
                     for label, identity in sorted(entries)
@@ -275,10 +622,9 @@ class Configurator(KitFlowApp[Selection | None]):
         groups: dict[str, list[str]] = {}
         for identity, component in self.catalog.components.items():
             if identity in self.model.chosen:
-                groups.setdefault(component.category, []).append(component.label)
-        return (
-            "\n\n".join(f"{name}\n  {', '.join(items)}" for name, items in groups.items())
-            or "No optional components selected."
+                groups.setdefault(tr(component.category), []).append(tr(component.label))
+        return "\n\n".join(f"{name}\n  {', '.join(items)}" for name, items in groups.items()) or tr(
+            "No optional components selected."
         )
 
     @on(ListView.Selected, "#steps")
@@ -288,7 +634,7 @@ class Configurator(KitFlowApp[Selection | None]):
         target = event.list_view.index
         if target is not None:
             if target > self.position + 1:
-                self.notify("Use Next to review each step. You can revisit previous steps.")
+                self.notify(tr("Use Next to review each step. You can revisit previous steps."))
                 event.list_view.index = self.position
                 return
             self.position = target
@@ -306,13 +652,31 @@ class Configurator(KitFlowApp[Selection | None]):
         if identity.startswith("heading:"):
             return
         if identity.startswith("restore:"):
-            description = "Return this artifact to KitFlow. Review differences before applying."
+            description = tr("Return this artifact to KitFlow. Review differences before applying.")
         else:
             component = self.catalog.components[identity]
-            description = component.description
+            description = tr(component.description)
+            items = [
+                row.get("path", row.get("name", ""))
+                for section in ("files", "tasks")
+                for row in self.catalog.data.get(section, [])
+                if identity in row.get("when", []) + row.get("when_any", [])
+            ]
+            if items:
+                description += "\n" + tr("Changes") + ": " + ", ".join(dict.fromkeys(items))
+            parents = [
+                tr(self.catalog.components[key].label)
+                for key in sorted(self.model.chosen)
+                if identity in self.catalog.components[key].requires
+            ]
+            if parents:
+                description += "\n" + tr("Required by") + ": " + ", ".join(parents)
             if component.requires:
-                description += "\nRequires: " + ", ".join(
-                    self.catalog.components[x].label for x in component.requires
+                description += (
+                    "\n"
+                    + tr("Requires")
+                    + ": "
+                    + ", ".join(tr(self.catalog.components[x].label) for x in component.requires)
                 )
         self.query_one("#details", Static).update(description)
 
@@ -325,6 +689,7 @@ class Configurator(KitFlowApp[Selection | None]):
         if identity.startswith("restore:"):
             self.model.excluded.discard(identity.removeprefix("restore:"))
         else:
+            previous = self.model.chosen.copy(), self.model.seen.copy()
             try:
                 added, removed = self.model.toggle(identity)
             except KitFlowError as error:
@@ -333,9 +698,20 @@ class Configurator(KitFlowApp[Selection | None]):
                 dependencies = added - {identity}
                 dependents = removed - {identity}
                 if dependencies:
-                    self.notify("Dependencies added: " + ", ".join(sorted(dependencies)))
+                    self.notify(tr("Dependencies added") + ": " + ", ".join(sorted(dependencies)))
                 if dependents:
-                    self.notify("Also removed: " + ", ".join(sorted(dependents)))
+
+                    async def confirm(accepted):
+                        if not accepted:
+                            self.model.chosen, self.model.seen = previous
+                        await self.refresh_step(highlighted)
+                        self.focus_current()
+
+                    names = ", ".join(
+                        tr(self.catalog.components[key].label) for key in sorted(dependents)
+                    )
+                    self.push_screen(ConfirmDependencies(names), confirm)
+                    return
         await self.refresh_step(highlighted)
         self.focus_current()
 
@@ -383,28 +759,59 @@ class ActionMenu(KitFlowApp[str | None]):
     CSS = (
         CONTROLS_CSS
         + """
-    Screen { align: center middle; background: #111714; color: #e4eee6; }
-    #menu { width: 72; max-width: 95%; height: auto; border: round #50fa7b; padding: 1 2; }
+    Screen { align: center middle; background: $background; color: $foreground; }
+    #menu { width: 84; max-height: 100%; max-width: 95%; height: auto; border: round $accent; padding: 1 2; }
     #title { height: auto; margin-bottom: 1; text-style: bold; }
     ListView { height: auto; max-height: 12; background: transparent; }
-    ListItem { height: 3; padding: 1; }
-    ListItem.-highlight { background: #294536; color: #50fa7b; text-style: bold; }
-    #keys { height: 1; margin-top: 1; color: #a5b8aa; }
+    #actions ListItem { height: auto; padding: 0 1; }
+    #actions ListItem Label { width: 1fr; }
+    ListItem.-highlight { background: $panel; color: $accent; text-style: bold; }
+    #keys { height: 1; margin-top: 1; color: $foreground; }
     """
     )
     BINDINGS = [Binding("escape", "cancel", "Exit")]
 
     def __init__(self, title: str, options: list[tuple[str, str]], default: str):
         super().__init__()
-        self.heading, self.options, self.default = title, options, default
+        self.heading, self.options, self.default = (
+            tr(title),
+            [(k, tr(v)) for k, v in options],
+            default,
+        )
+
+    @staticmethod
+    def option_label(label):
+        title, separator, description = label.partition("\n")
+        text = Text(title, style="bold" if separator else "")
+        if separator:
+            text.append("\n" + description, "dim")
+        return text
 
     def compose(self) -> ComposeResult:
         with Vertical(id="menu"):
             yield Static(self.heading, id="title", markup=False)
-            yield ListView(*(ListItem(Label(label)) for _, label in self.options), id="actions")
-            yield Static("↑/↓ Choose · Enter Select · Esc Exit", id="keys")
+            yield ListView(
+                *(
+                    ListItem(Label(self.option_label(label), markup=False))
+                    for _, label in self.options
+                ),
+                id="actions",
+            )
+            yield Static("", id="keys", markup=False)
+
+    def show_keys(self):
+        keys = self.query_one("#keys", Static)
+        keys.display = bool(prefs["interface.show_hints"])
+        keys.update(
+            tr("↑/↓ Choose · Enter Select · Esc Exit")
+            + " · F1 "
+            + tr("Help")
+            + " · F2 "
+            + tr("Settings")
+        )
 
     def on_mount(self):
+        self.show_keys()
         actions = self.query_one(ListView)
         actions.index = next(
             i for i, (value, _) in enumerate(self.options) if value == self.default
@@ -420,27 +827,296 @@ class ActionMenu(KitFlowApp[str | None]):
         self.exit(None)
 
 
-class ResetFiles(KitFlowApp[dict[str, set[int]] | None]):
-    """Review current and proposed changes and confirm an explicit selection."""
+class SyncedPane(VerticalScroll):
+    def watch_scroll_y(self, old_value, new_value):
+        super().watch_scroll_y(old_value, new_value)
+        if self.is_mounted:
+            for other in self.screen.query(SyncedPane):
+                if (
+                    other is not self
+                    and other.max_scroll_y == self.max_scroll_y
+                    and other.scroll_y != new_value
+                ):
+                    other.scroll_to(y=new_value, animate=False, immediate=True)
+
+
+class DiffView[Result](KitFlowApp[Result]):
+    offsets = (0, 0)
+    personal = ""
+    alternate: Path | None = None
+    standard = False
+    BINDINGS = [
+        Binding("f3", "jump(1)", "Next change"),
+        Binding("shift+f3", "jump(-1)", "Previous change"),
+        Binding("f4", "layout_toggle", "Layout"),
+        Binding("f5", "standard_view", "Standard"),
+        Binding("f6", "compact", "Context"),
+    ]
+    compact = False
+
+    def check_action(self, action, parameters):
+        if isinstance(self.screen, ModalScreen):
+            return False
+        if action == "standard_view":
+            return bool(self.alternate)
+        if action in {"jump", "compact", "layout_toggle"} and isinstance(self, ResetFiles):
+            return self.current_file is not None
+        return super().check_action(action, parameters)
+
+    def action_jump(self, increment):
+        if isinstance(self, ResetFiles) and self.current_file and len(self.positions) <= 1:
+            edits = self.query_one("#edits", Components)
+            if edits.option_count:
+                edits.highlighted = ((edits.highlighted or 0) + increment) % edits.option_count
+            return
+        if not getattr(self, "positions", None):
+            return
+        self.position = (self.position + increment) % len(self.positions)
+        for pane in self.query(SyncedPane):
+            pane.scroll_to(y=max(0, self.positions[self.position] - 2), animate=False)
+
+    def action_layout_toggle(self):
+        self.query_one("#panes").toggle_class("stacked")
+
+    def action_compact(self):
+        self.compact = not self.compact
+        if hasattr(self, "pair"):
+            self.show_diff(*self.pair)
+
+    def action_standard_view(self):
+        if not self.alternate:
+            self.notify(tr("No matches"))
+            return
+        from kitflow.engine import read_entry
+        from kitflow.reset import display
+
+        if not self.standard:
+            self.original = self.pair
+            self.original_offsets = self.offsets
+            self.offsets = (0, 0)
+            self.show_diff(self.personal, display(read_entry(self.alternate)))
+        else:
+            self.offsets = self.original_offsets
+            self.show_diff(*self.original)
+        self.standard = not self.standard
+        labels = list(self.query(".pane Label"))
+        for label, text in zip(
+            labels,
+            ("Personal", "Standard")
+            if self.standard
+            else ("Current project", "Proposed by KitFlow"),
+            strict=True,
+        ):
+            assert isinstance(label, Label)
+            label.update(tr(text))
+        for entries in self.query("#edits"):
+            entries.disabled = self.standard
+        for button in self.query("#buttons Button"):
+            if button.id in ("keep", "replace", "skip"):
+                button.disabled = self.standard or (
+                    button.id == "replace" and hasattr(self, "selected") and not self.selected
+                )
 
     ENABLE_COMMAND_PALETTE = False
     CSS = (
         CONTROLS_CSS
         + """
-    Screen { background: #111714; color: #e4eee6; padding: 0 2; }
+    Screen { background: $background; color: $foreground; padding: 0 2; }
     #title { height: 2; text-style: bold; }
     #overview, #diff { height: 1fr; }
     #files { height: 1fr; }
     #edits { height: auto; min-height: 2; max-height: 8; }
     #panes { height: 1fr; layout: horizontal; }
     #panes.stacked { layout: vertical; }
-    .pane { width: 1fr; height: 1fr; overflow: auto auto; border: round #496454; padding: 0 1; }
+    .pane { width: 1fr; height: 1fr; overflow: auto auto; border: round $accent; padding: 0 1; }
     #panes.stacked .pane { width: 100%; }
-    .pane Label { text-style: bold; color: #b8e6c6; }
+    .pane Label { text-style: bold; color: $accent; }
     .pane Static { width: auto; min-width: 100%; }
     #buttons { height: 3; align-horizontal: right; }
     """
     )
+
+    def panes(self) -> ComposeResult:
+        with Horizontal(id="panes"):
+            with SyncedPane(classes="pane"):
+                yield Label(tr("Current project"))
+                yield Static("", id="before", markup=False)
+            with SyncedPane(classes="pane"):
+                yield Label(tr("Proposed by KitFlow"))
+                yield Static("", id="after", markup=False)
+
+    def on_resize(self, event: Resize):
+        self.set_layout(event.size.width)
+
+    def set_layout(self, width):
+        panes = self.query("#panes")
+        if panes:
+            panes.first().set_class(
+                prefs["diff.layout"] == "vertical"
+                or (prefs["diff.layout"] == "auto" and width < 88),
+                "stacked",
+            )
+
+    def show_diff(self, current: str, proposed: str):
+        self.pair = (current, proposed)
+        old, new = current.splitlines(keepends=True), proposed.splitlines(keepends=True)
+        before, after = Text(no_wrap=True), Text(no_wrap=True)
+        self.positions = []
+        self.position = 0
+        height = 0
+        context = int(prefs["diff.context"])
+        for tag, i, j, start, end in SequenceMatcher(
+            None, old, new, autojunk=max(len(old), len(new)) > 1500
+        ).get_opcodes():
+            changed = tag != "equal"
+            if changed:
+                self.positions.append(height)
+            for offset in range(max(j - i, end - start)):
+                if self.compact and not changed and context <= offset < j - i - context:
+                    if offset == context:
+                        before.append("…\n", "dim")
+                        after.append("…\n", "dim")
+                        height += 1
+                    continue
+                left = old[i + offset] if i + offset < j else None
+                right = new[start + offset] if start + offset < end else None
+                height += 1
+                for panel, line, other, num, sign, color in (
+                    (before, left, right, i + offset, "−", "#ff9c9d on #352022"),
+                    (after, right, left, start + offset, "+", "#92e6a6 on #193626"),
+                ):
+                    if line is None:
+                        panel.append("\n")
+                        continue
+                    if prefs["diff.line_numbers"]:
+                        offset_line = self.offsets[0 if panel is before else 1]
+                        panel.append(f"{num + offset_line + 1:4} ", "dim")
+                    panel.append(sign + " " if changed else "  ", color if changed else "")
+                    text = line.rstrip("\r\n")
+                    if (
+                        changed
+                        and other
+                        and prefs["diff.word_highlight"]
+                        and len(line) + len(other) < 2000
+                    ):
+                        for op, lo, hi, _, _ in SequenceMatcher(
+                            None, text, other.rstrip("\r\n")
+                        ).get_opcodes():
+                            panel.append(
+                                text[lo:hi], color if op == "equal" else "bold reverse " + color
+                            )
+                    else:
+                        panel.append(text, color if changed else "")
+                    if changed and not line.endswith("\n"):
+                        panel.append(" ⏎×", "dim")
+                    panel.append("\n")
+        for identifier, content in (("#before", before), ("#after", after)):
+            panel = self.query_one(identifier, Static)
+            panel.update(content or Text("∅", style="dim"))
+            if isinstance(panel.parent, VerticalScroll):
+                self.call_after_refresh(
+                    panel.parent.scroll_to,
+                    x=0,
+                    y=max(0, (self.positions or [0])[0] - 3),
+                    animate=False,
+                )
+
+
+class Comparison(DiffView[None]):
+    BINDINGS = [Binding("escape", "close", "Back")]
+
+    def __init__(self, title, current, proposed, *, standard=False):
+        from kitflow.reset import display
+
+        super().__init__()
+        self.heading = title
+        self.pair = tuple(
+            display(x) if x else tr("Missing" if x is None else "Empty file")
+            for x in (current, proposed)
+        )
+        self.standard = standard
+
+    def compose(self):
+        yield Static(self.heading, id="title", markup=False)
+        yield from self.panes()
+        yield Button(tr("Back"), id="close")
+        yield LocalFooter()
+
+    def on_mount(self):
+        self.show_diff(*self.pair)
+        if self.standard:
+            for label, title in zip(self.query(Label), ("Personal", "Standard"), strict=True):
+                assert isinstance(label, Label)
+                label.update(tr(title))
+
+    @on(Button.Pressed)
+    def action_close(self):
+        self.exit(None)
+
+
+class ConflictView(DiffView[str | None]):
+    CSS = """
+    #title { height: auto; }
+    #buttons { layout: grid; grid-size: 4 1; }
+    #buttons Button { width: 1fr; }
+    #buttons.narrow { grid-size: 2 2; height: 6; }
+    #consequence { height: auto; max-height: 2; }
+    """
+    BINDINGS = [Binding("escape", "cancel", "Exit without changes")]
+
+    def __init__(self, path: str, current: str, proposed: str, *, deleting: bool):
+        super().__init__()
+        self.heading = tr("Resolve conflict") + f" · {path}"
+        self.current = current
+        self.personal = self.proposed = proposed
+        self.deleting = deleting
+        self.skip_transfers = False
+
+    def compose(self) -> ComposeResult:
+        yield Static(self.heading, id="title", markup=False)
+        yield from self.panes()
+        yield Static("", id="consequence", markup=False)
+        with Horizontal(id="buttons"):
+            yield Button(tr("Exit"), id="quit")
+            if not self.skip_transfers:
+                yield Button(tr("Skip once"), id="skip")
+            yield Button(tr("Keep as user-owned"), id="keep")
+            yield Button(
+                tr("Delete file") if self.deleting else tr("Use Box version"),
+                id="replace",
+                variant="primary",
+            )
+        yield LocalFooter()
+
+    def on_mount(self):
+        self.show_diff(self.current, self.proposed)
+        self.query_one("#quit" if self.skip_transfers else "#skip", Button).focus()
+
+    def on_resize(self, event: Resize):
+        buttons = self.query("#buttons")
+        if buttons:
+            buttons.first().set_class(event.size.width < 96, "narrow")
+
+    def on_descendant_focus(self, event: DescendantFocus):
+        hint = {
+            "skip": "Keep this file and ask again next time.",
+            "keep": "Stop managing this item until you return it in Manage files.",
+            "replace": "Accept the proposed change after plan confirmation.",
+            "quit": "Exit without changes",
+        }.get(event.widget.id or "")
+        if hint and self.query("#consequence"):
+            self.query_one("#consequence", Static).update(tr(hint))
+
+    @on(Button.Pressed)
+    def decide(self, event: Button.Pressed):
+        self.exit(event.button.id)
+
+    def action_cancel(self):
+        self.exit(None)
+
+
+class ResetFiles(DiffView[dict[str, set[int]] | None]):
+    HELP = "Space selects. Return to files to apply. Esc cancels."
     BINDINGS = [
         Binding("right", "expand", "Review file", priority=True),
         Binding("left", "collapse", "Back to files", priority=True),
@@ -450,39 +1126,29 @@ class ResetFiles(KitFlowApp[dict[str, set[int]] | None]):
 
     def __init__(self, candidates: dict[str, ResetFile]):
         super().__init__()
+        self.origins = {}
         self.candidates = candidates
         self.selected: dict[str, set[int]] = {}
         self.current_file: str | None = None
 
     def compose(self) -> ComposeResult:
-        yield Static("Review and update files", id="title", markup=False)
+        yield Static(tr("Review and update files"), id="title", markup=False)
         with Vertical(id="overview"):
             yield Components(
                 *((self.file_prompt(name), name, False) for name in self.candidates), id="files"
             )
         with Vertical(id="diff"):
             yield Components(id="edits")
-            with Horizontal(id="panes"):
-                with VerticalScroll(classes="pane"):
-                    yield Label("Current project")
-                    yield Static("", id="before", markup=False)
-                with VerticalScroll(classes="pane"):
-                    yield Label("Proposed by KitFlow")
-                    yield Static("", id="after", markup=False)
+            yield from self.panes()
         with Horizontal(id="buttons"):
-            yield Button("Review file", id="review")
-            yield Button("Back", id="back")
-            yield Button("Cancel", id="cancel")
-            yield Button("Apply selected", id="replace", variant="primary", disabled=True)
-        yield Footer()
+            yield Button(tr("Review file"), id="review")
+            yield Button(tr("Back"), id="back")
+            yield Button(tr("Cancel"), id="cancel")
+            yield Button(tr("Apply selected"), id="replace", variant="primary", disabled=True)
+        yield LocalFooter()
 
     def on_mount(self):
         self.action_collapse()
-
-    def on_resize(self, event: Resize):
-        panes = self.query("#panes")
-        if panes:
-            panes.first().set_class(event.size.width < 88, "stacked")
 
     def file_prompt(self, name: str) -> Text:
         total = len(self.candidates[name].edits)
@@ -491,8 +1157,8 @@ class ResetFiles(KitFlowApp[dict[str, set[int]] | None]):
         if name != "mise.toml" and any(
             change.artifact.once for change in self.candidates[name].changes
         ):
-            label.append("  Creation-only", style="#e9c88c")
-        label.append(f"  {count}/{total} selected", style="#a6c4af")
+            label.append("  " + tr("Creation-only"), style="italic")
+        label.append(f"  {count}/{total} " + tr("selected"), style="dim")
         return label
 
     def record(self, name: str, selected: set[int]):
@@ -509,8 +1175,8 @@ class ResetFiles(KitFlowApp[dict[str, set[int]] | None]):
         files.replace_option_prompt_at_index(index, self.file_prompt(name))
         count = sum(map(len, self.selected.values()))
         button = self.query_one("#replace", Button)
-        button.disabled = count == 0
-        button.label = f"Apply selected ({count})" if count else "Apply selected"
+        button.disabled = self.standard or count == 0
+        button.label = tr("Apply selected") + f" ({count})" if count else tr("Apply selected")
 
     @on(SelectionList.SelectionToggled, "#files")
     def file_toggled(self, event: SelectionList.SelectionToggled):
@@ -527,6 +1193,8 @@ class ResetFiles(KitFlowApp[dict[str, set[int]] | None]):
             )
 
     def action_enter(self):
+        if self.standard and self.focused is self.query_one("#edits"):
+            return
         if self.focused is self.query_one("#files"):
             self.action_expand()
         elif self.focused is self.query_one("#edits"):
@@ -543,7 +1211,16 @@ class ResetFiles(KitFlowApp[dict[str, set[int]] | None]):
             return
         name = choices.get_option_at_index(choices.highlighted).value
         self.current_file = name
-        self.query_one("#title", Static).update(Text(name))
+        self.refresh_bindings()
+        from kitflow.reset import display
+
+        change = self.candidates[name].changes[0] if self.candidates[name].changes else None
+        origin, self.alternate = (
+            self.origins.get(change.artifact.id, ("", None)) if change else ("", None)
+        )
+        self.refresh_bindings()
+        self.personal = display(change.after) if change else ""
+        self.query_one("#title", Static).update(Text(name + (" · " + origin if origin else "")))
         self.query_one("#overview").display = False
         self.query_one("#diff").display = True
         self.query_one("#review").display = False
@@ -564,22 +1241,19 @@ class ResetFiles(KitFlowApp[dict[str, set[int]] | None]):
             self.show_edit(self.candidates[self.current_file].edits[int(event.selection.value)])
 
     def show_edit(self, edit: Edit):
-        old, new = edit.before.splitlines(keepends=True), edit.after.splitlines(keepends=True)
-        before, after = Text(no_wrap=True), Text(no_wrap=True)
-        for tag, i, j, start, end in SequenceMatcher(None, old, new, autojunk=False).get_opcodes():
-            before.append("".join(old[i:j]), "#ff9c9d on #352022" if tag != "equal" else "")
-            after.append("".join(new[start:end]), "#92e6a6 on #193626" if tag != "equal" else "")
-        for identifier, content in (("#before", before), ("#after", after)):
-            panel = self.query_one(identifier, Static)
-            panel.update(content if content else Text("(none)", style="dim"))
-            scroll = panel.parent
-            if isinstance(scroll, VerticalScroll):
-                scroll.scroll_home(animate=False)
+        if self.standard:
+            self.action_standard_view()
+        self.offsets = edit.offsets
+        self.show_diff(edit.before, edit.after)
 
     @on(Button.Pressed, "#back")
     def action_collapse(self):
+        if self.standard:
+            self.action_standard_view()
+        self.alternate = None
         self.current_file = None
-        self.query_one("#title", Static).update("Review and update files")
+        self.refresh_bindings()
+        self.query_one("#title", Static).update(tr("Review and update files"))
         self.query_one("#overview").display = True
         self.query_one("#diff").display = False
         self.query_one("#review").display = True
@@ -588,7 +1262,7 @@ class ResetFiles(KitFlowApp[dict[str, set[int]] | None]):
 
     @on(Button.Pressed, "#replace")
     def replace_selected(self):
-        if self.selected:
+        if self.selected and not self.standard:
             self.exit(self.selected)
 
     @on(Button.Pressed, "#cancel")

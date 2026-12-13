@@ -356,3 +356,33 @@ def test_schema_warning_preserves_older_catalog_and_is_quiet_for_current_schema(
         else:
             assert not output
         assert manifest.read_text() == original
+
+
+@pytest.mark.parametrize("decision", ["skip", "keep", "replace", "quit"])
+def test_update_conflict_decisions(tmp_path, monkeypatch, decision):
+    from kitflow.tui import ConflictView
+
+    def run(*args):
+        return cli.run(cli.parser().parse_args([*args, "-p", str(tmp_path), "-b", str(CATALOG)]))
+
+    assert run("init", "-c", "python,ruff", "-y") == 0
+    path = tmp_path / "ruff.toml"
+    original = path.read_text()
+    path.write_text("line-length = 42\n")
+    config = tmp_path / "kitflow.toml"
+    data = config.read_bytes()
+    monkeypatch.setattr(cli.sys.stdin, "isatty", lambda: True)
+    actions = iter(["files", "apply"])
+    monkeypatch.setattr(cli, "choose_action", lambda *_: next(actions))
+
+    def resolve(view):
+        assert view.current == path.read_text()
+        assert view.proposed == original
+        return decision
+
+    monkeypatch.setattr(ConflictView, "run", resolve)
+    assert run("update") == 0
+    assert path.read_text() == (original if decision == "replace" else "line-length = 42\n")
+    if decision == "quit":
+        assert config.read_bytes() == data
+    assert run("update", "-y") == (2 if decision in {"skip", "quit"} else 0)

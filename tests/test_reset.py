@@ -104,7 +104,7 @@ def test_reset_cli_requires_file_selection_and_preserves_unselected_files(tmp_pa
     monkeypatch.setattr(ResetFiles, "run", lambda self: {"PROJECT.md": {0}})
 
     def choose(_title, options, _default):
-        assert ("review", "Review and update files") in options
+        assert "Choose changes manually" in dict(options)["review"]
         return "review"
 
     monkeypatch.setattr(cli, "choose_action", choose)
@@ -207,3 +207,22 @@ def test_invalid_toml_from_partial_reset_is_rejected_before_writing(tmp_path):
         select_reset(result, files, {"example.toml": {0}})
     assert path.read_text() == local
     assert (project / "kitflow.toml").read_bytes() == state
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("width", "action"), [(100, "keep"), (60, "replace"), (80, "skip"), (100, "quit")]
+)
+async def test_conflict_actions(width, action):
+    from textual.widgets import Static
+
+    from kitflow.tui import ConflictView
+
+    app = ConflictView("example", "original", "replacement", deleting=False)
+    async with app.run_test(size=(width, 24)) as pilot:
+        assert app.focused is app.query_one("#skip")
+        assert app.query_one("#panes").has_class("stacked") == (width < 88)
+        assert "original" in str(app.query_one("#before", Static).content)
+        assert "replacement" in str(app.query_one("#after", Static).content)
+        await pilot.click("#" + action)
+    assert app.return_value == action

@@ -112,7 +112,7 @@ def test_cancel_update_after_migration_keeps_applied_revision_pending(tmp_path, 
     assert "box_version" not in migrated
 
     def exit_update(title, *_):
-        assert title == "What would you like to do?"
+        assert "Update project" in title
         return "exit"
 
     monkeypatch.setattr(cli, "choose_action", exit_update)

@@ -1,5 +1,7 @@
 """Replace one explicitly marked text block while preserving all surrounding bytes."""
 
+from kitflow.i18n import tr
+
 BEGIN = b"# <kitflow>"
 END = b"# </kitflow>"
 USER = (
@@ -30,7 +32,7 @@ def span(content: bytes) -> tuple[int, int, bytes] | None:
 def wrap(content: bytes) -> bytes:
     content.decode("utf-8")
     if any(line in {BEGIN, END, b"# <user>", b"# </user>"} for line in content.splitlines()):
-        raise ValueError("Block templates must not contain KitFlow or user markers")
+        raise ValueError(tr("Block templates must not contain KitFlow or user markers"))
     return BEGIN + b"\n" + content + END + b"\n"
 
 
@@ -40,6 +42,6 @@ def replace(current: bytes | None, content: bytes | None) -> bytes:
         return wrap(content) + USER
     owned = span(current)
     if owned is None:
-        raise ValueError("Missing or damaged KitFlow block; leave the file user-owned")
+        raise ValueError(tr("Missing or damaged KitFlow block; leave the file user-owned"))
     replacement = wrap(content) if content is not None else b""
     return current[: owned[0]] + replacement + current[owned[1] :]

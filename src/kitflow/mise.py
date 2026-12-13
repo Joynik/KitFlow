@@ -5,6 +5,7 @@ import re
 import tomllib
 
 from kitflow.catalog import Artifact, KitFlowError
+from kitflow.i18n import tr
 
 MARKER = re.compile(r"^# kitflow:(begin|end) ([A-Za-z0-9_.:-]+)\s*$", re.MULTILINE)
 DEFAULT_SECTIONS = ("vars", "env", "settings", "task_config")
@@ -35,12 +36,12 @@ def blocks(text: str) -> dict[str, tuple[int, int, str]]:
         direction, identity = match.groups()
         if direction == "begin":
             if opened or identity in result:
-                raise KitFlowError("Overlapping or duplicate KitFlow markers in mise.toml")
+                raise KitFlowError(tr("Overlapping or duplicate KitFlow markers in mise.toml"))
             opened = (identity, match.start(), match.end())
         else:
             if not opened or opened[0] != identity:
                 raise KitFlowError(
-                    "Unpaired KitFlow markers; remove both markers to detach a block"
+                    tr("Unpaired KitFlow markers; remove both markers to detach a block")
                 )
             end = match.end()
             if end < len(text) and text[end] == "\n":
@@ -48,7 +49,7 @@ def blocks(text: str) -> dict[str, tuple[int, int, str]]:
             result[identity] = (opened[1], end, text[opened[2] : match.start()].lstrip("\n"))
             opened = None
     if opened:
-        raise KitFlowError("Unpaired KitFlow markers; remove both markers to detach a block")
+        raise KitFlowError(tr("Unpaired KitFlow markers; remove both markers to detach a block"))
     return result
 
 
@@ -56,7 +57,7 @@ def parse(text: str) -> dict:
     try:
         return tomllib.loads(text)
     except tomllib.TOMLDecodeError as error:
-        raise KitFlowError(f"Invalid mise.toml: {error}") from error
+        raise KitFlowError(tr("Invalid mise.toml: {value1}", value1=error)) from error
 
 
 def dotenv_examples(defaults: list[tuple[dict, bytes]], env_rows: list[dict]) -> tuple[str, ...]:
@@ -111,13 +112,17 @@ def validate_span(text: str, artifact: Artifact, span: tuple[int, int, str]):
     payload = parse(span[2])
     if artifact.kind == "task":
         if set(payload) != {"tasks"} or set(payload["tasks"]) != {artifact.key}:
-            raise KitFlowError(f"Task markers must wrap exactly task {artifact.key}")
+            raise KitFlowError(
+                tr("Task markers must wrap exactly task {value1}", value1=artifact.key)
+            )
     else:
         if set(payload) != {artifact.key}:
-            raise KitFlowError(f"Environment markers must wrap exactly {artifact.key}")
+            raise KitFlowError(
+                tr("Environment markers must wrap exactly {value1}", value1=artifact.key)
+            )
         headers = list(HEADER.finditer(structural_text(text[: span[0]])))
         if not headers or not re.fullmatch(r"\[env\][ \t]*(?:#.*)?", headers[-1].group().strip()):
-            raise KitFlowError("Managed environment entries must be inside a plain [env] table")
+            raise KitFlowError(tr("Managed environment entries must be inside a plain [env] table"))
 
 
 def replace(text: str, artifact: Artifact, content: bytes | None) -> str:
@@ -144,7 +149,7 @@ def replace(text: str, artifact: Artifact, content: bytes | None) -> str:
             prefix += "\n"
         return prefix + wrapped + text[match.end() :]
     if "env" in parse(text):
-        raise KitFlowError("Use a plain [env] table before adding managed environment entries")
+        raise KitFlowError(tr("Use a plain [env] table before adding managed environment entries"))
     return text + ("\n" if text else "") + "[env]\n" + wrapped
 
 
@@ -187,13 +192,15 @@ def missing_defaults(text: str, content: bytes) -> bytes:
 
     incoming = tomlkit.parse(content.decode())
     if set(incoming).difference(DEFAULT_SECTIONS):
-        raise KitFlowError(f"Mise defaults may contain only {', '.join(DEFAULT_SECTIONS)}")
+        raise KitFlowError(
+            tr("Mise defaults may contain only {value1}", value1=", ".join(DEFAULT_SECTIONS))
+        )
     current = parse(text)
     for section, value in incoming.items():
         if not isinstance(value, dict) or (
             section in current and not isinstance(current[section], dict)
         ):
-            raise KitFlowError(f"Mise defaults require a {section} table")
+            raise KitFlowError(tr("Mise defaults require a {value1} table", value1=section))
 
     def missing(source, existing):
         result = tomlkit.table()
@@ -251,7 +258,7 @@ def protect_blocks(before: str, after: str):
     if {key: span[2] for key, span in blocks(before).items()} != {
         key: span[2] for key, span in blocks(after).items()
     }:
-        raise KitFlowError("Mise defaults cannot change managed task or environment blocks")
+        raise KitFlowError(tr("Mise defaults cannot change managed task or environment blocks"))
 
 
 def protect_task_boundaries(text: str, source: str = "") -> tuple[str, list[str]]:

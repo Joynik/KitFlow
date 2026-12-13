@@ -4,6 +4,8 @@ from contextlib import suppress
 from dataclasses import dataclass
 
 from kitflow.catalog import Catalog, KitFlowError
+from kitflow.i18n import tr
+from kitflow.settings import prefs
 
 
 @dataclass(frozen=True)
@@ -18,29 +20,29 @@ def validate_wizard(catalog: Catalog):
     categories = set()
     for row in catalog.data.get("steps", []):
         if row["id"] in {"review", "ownership"}:
-            raise KitFlowError("Wizard step IDs review and ownership are reserved")
+            raise KitFlowError(tr("Wizard step IDs review and ownership are reserved"))
         if set(row) - {"id", "label", "categories", "description", "order", "when", "when_any"}:
-            raise KitFlowError("Unknown wizard step field")
+            raise KitFlowError(tr("Unknown wizard step field"))
         if not isinstance(row.get("label"), str) or not row["label"].strip():
-            raise KitFlowError("Wizard steps require a nonempty label")
+            raise KitFlowError(tr("Wizard steps require a nonempty label"))
         names = row.get("categories")
         if (
             not isinstance(names, list)
             or not names
             or any(not isinstance(x, str) or not x.strip() for x in names)
         ):
-            raise KitFlowError("Step categories must be a nonempty array of names")
+            raise KitFlowError(tr("Step categories must be a nonempty array of names"))
         if len(set(names)) != len(names) or categories.intersection(names):
-            raise KitFlowError("A category may belong to only one wizard step")
+            raise KitFlowError(tr("A category may belong to only one wizard step"))
         categories.update(names)
         if type(row.get("order", 0)) is not int:
-            raise KitFlowError("Step order must be an integer")
+            raise KitFlowError(tr("Step order must be an integer"))
         if not isinstance(row.get("description", ""), str):
-            raise KitFlowError("Step description must be a string")
+            raise KitFlowError(tr("Step description must be a string"))
         catalog.enabled(row, set(catalog.components))
     for row in catalog.data["components"]:
         if type(row.get("recommended", False)) is not bool:
-            raise KitFlowError("Component recommended must be a boolean")
+            raise KitFlowError(tr("Component recommended must be a boolean"))
         catalog.enabled(row, set(catalog.components))
 
 
@@ -102,7 +104,11 @@ class Wizard:
 
     def enter(self, step: Step):
         for identity in self.choices(step):
-            if identity not in self.seen and self.rows[identity].get("recommended", False):
+            if (
+                prefs["init.select_recommended"]
+                and identity not in self.seen
+                and self.rows[identity].get("recommended", False)
+            ):
                 # A recommendation never overrides a user's conflicting selection.
                 with suppress(KitFlowError):
                     self.chosen = set(self.catalog.resolve(sorted(self.chosen | {identity})))

@@ -38,6 +38,7 @@ def main() -> int:
         f"--jobs={args.jobs}",
         "--include-package=kitflow",
         f"--include-data-files={root / 'src/kitflow/INSTRUCTION.md'}=INSTRUCTION.md",
+        f"--include-data-dir={root / 'src/kitflow/locales'}=locales",
         f"--include-data-files={root / 'LICENSE'}=LICENSE",
         "--include-package=textual",
         "--include-package-data=textual",

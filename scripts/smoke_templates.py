@@ -34,7 +34,11 @@ when = ["example"]
             capture_output=True,
             text=True,
             timeout=30,
-            env={**os.environ, "XDG_CONFIG_HOME": str(root / "config")},
+            env={
+                **os.environ,
+                "XDG_CONFIG_HOME": str(root / "config"),
+                "XDG_STATE_HOME": str(root / "state"),
+            },
         )
         assert result.returncode == expected, result.stdout + result.stderr
         return result.stdout

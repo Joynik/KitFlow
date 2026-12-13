@@ -8,6 +8,7 @@ from pathlib import Path
 from kitflow.box_layout import layer_paths, locked_box, validate_links
 from kitflow.catalog import KitFlowError
 from kitflow.check import configuration_issues
+from kitflow.i18n import tr
 from kitflow.source import seed_box
 
 
@@ -24,7 +25,7 @@ def snapshot(root: Path) -> dict[str, bytes | str]:
         elif path.is_file():
             result[name] = path.read_bytes()
         elif not path.is_dir():
-            raise KitFlowError(f"Not a regular box entry: {path}")
+            raise KitFlowError(tr("Not a regular box entry: {value1}", value1=path))
     return result
 
 
@@ -33,19 +34,25 @@ def refresh_box(
     review: Callable[[dict[str, bytes | str], dict[str, bytes | str]], bool],
 ) -> int:
     if destination.is_symlink() or not destination.is_dir():
-        raise KitFlowError("Initialize a real box directory with kitflow before updating it")
+        raise KitFlowError(tr("Initialize a real box directory with kitflow before updating it"))
     with locked_box(destination):
         personal, standard = layer_paths(destination)
         if personal == destination or standard is None:
-            raise KitFlowError(f"Expected standard/ and personal/ in {destination}")
+            raise KitFlowError(
+                tr("Expected standard/ and personal/ in {value1}", value1=destination)
+            )
         validate_links(personal)
         validate_links(standard)
         if standard.is_symlink():
-            raise KitFlowError(f"Cannot upgrade a linked standard box: {standard}")
+            raise KitFlowError(
+                tr("Cannot upgrade a linked standard box: {value1}", value1=standard)
+            )
         if personal.resolve().is_relative_to(
             standard.resolve()
         ) or standard.resolve().is_relative_to(personal.resolve()):
-            raise KitFlowError(f"Standard and personal Box directories overlap: {personal}")
+            raise KitFlowError(
+                tr("Standard and personal Box directories overlap: {value1}", value1=personal)
+            )
         with tempfile.TemporaryDirectory(prefix=".box-refresh-", dir=destination.parent) as folder:
             staging = Path(folder)
             incoming = staging / "incoming"
@@ -61,12 +68,12 @@ def refresh_box(
             if not count or not review(before, after):
                 return 0
             if standard.is_symlink() or snapshot(standard) != before:
-                raise KitFlowError("Standard box changed during review; retry")
+                raise KitFlowError(tr("Standard box changed during review; retry"))
             validate_links(personal)
             validate_links(standard)
             validate_update(destination, incoming)
             if snapshot_user(destination) != user_before:
-                raise KitFlowError("User box changed during update; retry")
+                raise KitFlowError(tr("User box changed during update; retry"))
             backup = staging / "previous"
             standard.rename(backup)
             try:
@@ -95,6 +102,7 @@ def validate_update(destination: Path, incoming: Path):
     issues = configuration_issues(destination, destination, standard=incoming)
     if issues:
         raise KitFlowError(
-            "Invalid standard box update:\n"
+            tr("Invalid standard box update:")
+            + "\n"
             + "\n".join(f"{path}: {message}" for path, message in issues)
         )

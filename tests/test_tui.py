@@ -35,6 +35,7 @@ async def test_navigator_mouse_and_dependency_removal_preserve_exclusions():
     app = Configurator(catalog, ["django", "ruff"], ["ruff"], existing=True)
     async with app.run_test(size=(100, 32)) as pilot:
         await pilot.press("enter")
+        await pilot.click("#accept")
         assert not app.model.chosen
         await pilot.click("#next")
         assert app.step.label == "Instructions"

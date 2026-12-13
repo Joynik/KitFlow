@@ -6,6 +6,8 @@ import re
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
+from kitflow.i18n import tr
+
 CURRENT_SCHEMA = 4
 
 
@@ -15,10 +17,16 @@ class KitFlowError(Exception):
 
 def known_fields(value, allowed: set[str], location: str):
     if not isinstance(value, dict):
-        raise KitFlowError(f"{location} must be a table")
+        raise KitFlowError(tr("{value0} must be a table", value0=location))
     unknown = set(value) - allowed
     if unknown:
-        raise KitFlowError(f"Unknown fields in {location}: {', '.join(sorted(unknown))}")
+        raise KitFlowError(
+            tr(
+                "Unknown fields in {value1}: {value3}",
+                value1=location,
+                value3=", ".join(sorted(unknown)),
+            )
+        )
 
 
 def safe_path(root: Path, name: str, *, allow_link: bool = False) -> Path:
@@ -30,18 +38,18 @@ def safe_path(root: Path, name: str, *, allow_link: bool = False) -> Path:
         or "\\" in name
         or str(PurePosixPath(name)) != name
     ):
-        raise KitFlowError(f"Unsafe path: {name!r}")
+        raise KitFlowError(tr("Unsafe path: {value1}", value1=repr(name)))
     if parts[0] in {".git", ".venv"} or name == "kitflow.toml":
-        raise KitFlowError(f"Reserved path: {name}")
+        raise KitFlowError(tr("Reserved path: {value1}", value1=name))
     path = root.joinpath(*parts)
     for parent in list(path.parents) if allow_link else [path, *path.parents]:
         if parent == root:
             break
         if parent.is_symlink():
-            raise KitFlowError(f"Symbolic links are not managed: {name}")
+            raise KitFlowError(tr("Symbolic links are not managed: {value1}", value1=name))
     resolved = path.parent.resolve() if allow_link else path.resolve()
     if not resolved.is_relative_to(root.resolve()):
-        raise KitFlowError(f"Path escapes root: {name}")
+        raise KitFlowError(tr("Path escapes root: {value1}", value1=name))
     return path
 
 
@@ -50,10 +58,10 @@ def box_number(root: Path, name: str) -> int:
     if not path.exists():
         return 0
     if not path.is_file():
-        raise KitFlowError(f"Box {name} must be a regular file")
+        raise KitFlowError(tr("Box {value1} must be a regular file", value1=name))
     value = path.read_text(encoding="utf-8").strip()
     if not re.fullmatch(r"[1-9][0-9]{0,17}", value):
-        raise KitFlowError(f"Box {name} must contain a positive integer")
+        raise KitFlowError(tr("Box {value1} must contain a positive integer", value1=name))
     return int(value)
 
 
@@ -103,7 +111,7 @@ class Catalog:
 
             self.data, self.sources = load_data(self.root, self.standard)
             if self.data.get("schema") not in {1, 2, 3, 4}:
-                raise KitFlowError("Unsupported catalog schema; expected 1, 2, 3 or 4")
+                raise KitFlowError(tr("Unsupported catalog schema; expected 1, 2, 3 or 4"))
             for _, data in self.sources:
                 self.validate(data)
             self.validate(self.data)
@@ -111,9 +119,9 @@ class Catalog:
             for row in self.data.get("components", []):
                 identity = row["id"]
                 if not re.fullmatch(r"[a-z][a-z0-9_-]*", identity):
-                    raise KitFlowError(f"Invalid component ID: {identity}")
+                    raise KitFlowError(tr("Invalid component ID: {value1}", value1=identity))
                 if identity in self.components:
-                    raise KitFlowError(f"Duplicate component: {identity}")
+                    raise KitFlowError(tr("Duplicate component: {value1}", value1=identity))
                 self.components[identity] = Component(
                     identity,
                     row["label"],
@@ -123,11 +131,13 @@ class Catalog:
                     tuple(row.get("conflicts", [])),
                 )
             if not self.components:
-                raise KitFlowError("Catalog has no components")
+                raise KitFlowError(tr("Catalog has no components"))
             for component in self.components.values():
                 for other in (*component.requires, *component.conflicts):
                     if other not in self.components:
-                        raise KitFlowError(f"Unknown dependency or conflict: {other}")
+                        raise KitFlowError(
+                            tr("Unknown dependency or conflict: {value1}", value1=other)
+                        )
             for identity in self.components:
                 self.resolve([identity])
             from kitflow.wizard import validate_wizard
@@ -149,7 +159,7 @@ class Catalog:
                         render_manifest(row["path"], empty, (self.template(addition["template"]),))
             self.render(list(self.components), check_conflicts=False)
         except (KeyError, TypeError, ValueError, OSError) as error:
-            raise KitFlowError(f"Invalid catalog: {error}") from error
+            raise KitFlowError(tr("Invalid catalog: {value1}", value1=error)) from error
 
     def validate(self, data: dict):
         required = {
@@ -162,18 +172,28 @@ class Catalog:
         for section, fields in required.items():
             rows = data.get(section, [])
             if not isinstance(rows, list):
-                raise KitFlowError(f"{section} must be an array of tables")
+                raise KitFlowError(tr("{value0} must be an array of tables", value0=section))
             for row in rows:
                 if not isinstance(row, dict) or any(
                     not isinstance(row.get(k), str) for k in fields
                 ):
                     raise KitFlowError(
-                        f"{section} entries require string fields: {', '.join(fields)}"
+                        tr(
+                            "{value0} entries require string fields: {value2}",
+                            value0=section,
+                            value2=", ".join(fields),
+                        )
                     )
                 for name in ("requires", "conflicts", "when", "when_any", "when_not"):
                     value = row.get(name, [])
                     if not isinstance(value, list) or any(not isinstance(x, str) for x in value):
-                        raise KitFlowError(f"{section}.{name} must be an array of component IDs")
+                        raise KitFlowError(
+                            tr(
+                                "{value0}.{value2} must be an array of component IDs",
+                                value0=section,
+                                value2=name,
+                            )
+                        )
                 if (
                     section == "defaults"
                     and "example_section" in row
@@ -184,26 +204,26 @@ class Catalog:
                         or row["example_section"] != row["example_section"].strip()
                     )
                 ):
-                    raise KitFlowError("example_section requires a single-line title")
+                    raise KitFlowError(tr("example_section requires a single-line title"))
                 if (
                     section == "tasks"
                     and "preamble" in row
                     and not isinstance(row["preamble"], str)
                 ):
-                    raise KitFlowError("Task preamble requires a template path")
+                    raise KitFlowError(tr("Task preamble requires a template path"))
                 if section == "files" and row.get("mode", "managed") not in {
                     "managed",
                     "once",
                     "block",
                 }:
-                    raise KitFlowError("File mode must be managed, once or block")
+                    raise KitFlowError(tr("File mode must be managed, once or block"))
                 if section == "files":
                     if "mise_defaults" in row and (
                         not isinstance(row["mise_defaults"], bool)
                         or row.get("format") != "dotenv"
                         or "fragments" not in row
                     ):
-                        raise KitFlowError("mise_defaults requires dotenv fragments")
+                        raise KitFlowError(tr("mise_defaults requires dotenv fragments"))
                     alternatives = row.get("alternatives", [])
                     if (
                         not isinstance(alternatives, list)
@@ -215,7 +235,9 @@ class Catalog:
                         )
                         or (alternatives and row.get("mode") != "once")
                     ):
-                        raise KitFlowError("File alternatives require creation-only sibling names")
+                        raise KitFlowError(
+                            tr("File alternatives require creation-only sibling names")
+                        )
                     if "directory_var" in row and (
                         not isinstance(row["directory_var"], str)
                         or not re.fullmatch(r"[a-z][a-z0-9_]*", row["directory_var"])
@@ -223,7 +245,9 @@ class Catalog:
                         or "template" not in row
                     ):
                         raise KitFlowError(
-                            "directory_var requires a named variable and a creation-only template"
+                            tr(
+                                "directory_var requires a named variable and a creation-only template"
+                            )
                         )
                     if "additions" in row:
                         additions = row["additions"]
@@ -240,19 +264,21 @@ class Catalog:
                             )
                         ):
                             raise KitFlowError(
-                                "Manifest additions require a creation-only JSON or TOML template and conditional templates"
+                                tr(
+                                    "Manifest additions require a creation-only JSON or TOML template and conditional templates"
+                                )
                             )
                     sources = sum(key in row for key in ("template", "empty", "fragments"))
                     if sources != 1:
                         raise KitFlowError(
-                            "Files require exactly one of template, empty or fragments"
+                            tr("Files require exactly one of template, empty or fragments")
                         )
                     if "fragments" in row:
                         fragments = row["fragments"]
                         if not isinstance(fragments, list) or not fragments:
-                            raise KitFlowError("File fragments must be a nonempty array")
+                            raise KitFlowError(tr("File fragments must be a nonempty array"))
                         if row.get("format") not in {None, "dotenv"}:
-                            raise KitFlowError("Composed file format must be dotenv or omitted")
+                            raise KitFlowError(tr("Composed file format must be dotenv or omitted"))
                         for fragment in fragments:
                             if not isinstance(fragment, dict) or set(fragment) - {
                                 "template",
@@ -260,26 +286,26 @@ class Catalog:
                                 "when_any",
                             }:
                                 raise KitFlowError(
-                                    "File fragments accept template, when and when_any"
+                                    tr("File fragments accept template, when and when_any")
                                 )
                             if not isinstance(fragment.get("template"), str):
-                                raise KitFlowError("File fragments require a template")
+                                raise KitFlowError(tr("File fragments require a template"))
                             for key in ("when", "when_any"):
                                 values = fragment.get(key, [])
                                 if not isinstance(values, list) or any(
                                     not isinstance(x, str) for x in values
                                 ):
                                     raise KitFlowError(
-                                        "Fragment conditions must be arrays of component IDs"
+                                        tr("Fragment conditions must be arrays of component IDs")
                                     )
                         continue
                     if "format" in row:
-                        raise KitFlowError("File format requires fragments")
+                        raise KitFlowError(tr("File format requires fragments"))
                     if row.get("empty") is True:
                         if "template" in row or row.get("mode") != "once":
-                            raise KitFlowError("Empty files require mode once and no template")
+                            raise KitFlowError(tr("Empty files require mode once and no template"))
                     elif not isinstance(row.get("template"), str):
-                        raise KitFlowError("Files require a template or empty = true")
+                        raise KitFlowError(tr("Files require a template or empty = true"))
 
     def resolve(self, selected: list[str], *, check_conflicts: bool = True) -> list[str]:
         resolved: set[str] = set()
@@ -287,9 +313,9 @@ class Catalog:
 
         def visit(identity: str):
             if identity not in self.components:
-                raise KitFlowError(f"Unknown component: {identity}")
+                raise KitFlowError(tr("Unknown component: {value1}", value1=identity))
             if identity in visiting:
-                raise KitFlowError(f"Dependency cycle: {identity}")
+                raise KitFlowError(tr("Dependency cycle: {value1}", value1=identity))
             if identity in resolved:
                 return
             visiting.add(identity)
@@ -304,21 +330,27 @@ class Catalog:
             for identity in resolved:
                 collisions = resolved.intersection(self.components[identity].conflicts)
                 if collisions:
-                    raise KitFlowError(f"{identity} conflicts with {', '.join(sorted(collisions))}")
+                    raise KitFlowError(
+                        tr(
+                            "{value0} conflicts with {value2}",
+                            value0=identity,
+                            value2=", ".join(sorted(collisions)),
+                        )
+                    )
         return [identity for identity in self.components if identity in resolved]
 
     def enabled(self, row: dict, selected: set[str]) -> bool:
         required = row.get("when", [])
         if not isinstance(required, list) or any(x not in self.components for x in required):
-            raise KitFlowError("Artifact conditions must reference known components")
+            raise KitFlowError(tr("Artifact conditions must reference known components"))
         alternatives = row.get("when_any", [])
         if not isinstance(alternatives, list) or any(
             x not in self.components for x in alternatives
         ):
-            raise KitFlowError("Artifact alternatives must reference known components")
+            raise KitFlowError(tr("Artifact alternatives must reference known components"))
         excluded = row.get("when_not", [])
         if not isinstance(excluded, list) or any(x not in self.components for x in excluded):
-            raise KitFlowError("Artifact exclusions must reference known components")
+            raise KitFlowError(tr("Artifact exclusions must reference known components"))
         return (
             set(required).issubset(selected)
             and (not alternatives or bool(set(alternatives) & selected))
@@ -341,13 +373,13 @@ class Catalog:
         entries = {}
         user = safe_path(self.root, name)
         if user.exists() and not user.is_dir():
-            raise KitFlowError(f"Not a directory: {user}")
+            raise KitFlowError(tr("Not a directory: {value1}", value1=user))
         if self.standard is not None:
             directory = safe_path(self.standard, name, allow_link=True)
             if directory.is_dir() and not directory.is_symlink():
                 entries.update((entry.name, entry) for entry in directory.iterdir())
             elif directory.exists() and not user.is_dir():
-                raise KitFlowError(f"Not a directory: {directory}")
+                raise KitFlowError(tr("Not a directory: {value1}", value1=directory))
         if user.exists():
             entries.update((entry.name, entry) for entry in user.iterdir())
         return dict(sorted(entries.items()))
@@ -359,7 +391,9 @@ class Catalog:
     def link_target(path: Path) -> str:
         target = os.readlink(path)
         if Path(target).is_absolute():
-            raise KitFlowError(f"Only relative symbolic links are supported: {path}")
+            raise KitFlowError(
+                tr("Only relative symbolic links are supported: {value1}", value1=path)
+            )
         return target
 
     def file_templates(self, row: dict) -> list[tuple[str, str, Path | None]]:
@@ -372,7 +406,7 @@ class Catalog:
             return [(row["id"], row["path"], source)]
         if not source.is_dir():
             if not source.is_file():
-                raise KitFlowError(f"Template is not a regular file: {source}")
+                raise KitFlowError(tr("Template is not a regular file: {value1}", value1=source))
             return [(row["id"], row["path"], source)]
         result = []
 
@@ -389,7 +423,7 @@ class Catalog:
                     visit(child_name, child)
                     continue
                 elif not entry.is_file():
-                    raise KitFlowError(f"Template is not a regular file: {entry}")
+                    raise KitFlowError(tr("Template is not a regular file: {value1}", value1=entry))
                 result.append((f"{row['id']}/{child}", f"{row['path']}/{child}", entry))
 
         visit(row["template"])
@@ -415,7 +449,11 @@ class Catalog:
                         name = match[1]
                         if name in variables:
                             raise KitFlowError(
-                                f"Duplicate environment variable {name} in {row['path']}"
+                                tr(
+                                    "Duplicate environment variable {value1} in {value3}",
+                                    value1=name,
+                                    value3=row["path"],
+                                )
                             )
                         variables.add(name)
         return ("\n\n".join(parts) + "\n" if parts else "").encode("utf-8")
@@ -441,14 +479,14 @@ class Catalog:
                 and "template" in row
                 and self.source_path(row["template"], allow_link=True).is_dir()
             ):
-                raise KitFlowError("Block mode does not support directory templates")
+                raise KitFlowError(tr("Block mode does not support directory templates"))
             identity, path = row["id"], row["path"]
             if not re.fullmatch(r"[a-z][a-z0-9_-]*", identity) or identity in file_ids:
-                raise KitFlowError(f"Invalid or duplicate file ID: {identity}")
+                raise KitFlowError(tr("Invalid or duplicate file ID: {value1}", value1=identity))
             file_ids.add(identity)
             safe_path(self.root, path, allow_link=True)
             if path == "mise.toml":
-                raise KitFlowError(f"Duplicate or reserved file target: {path}")
+                raise KitFlowError(tr("Duplicate or reserved file target: {value1}", value1=path))
             for file_id, target, source in self.file_templates(row):
                 safe_path(self.root, target, allow_link=True)
                 if target == "mise.toml" or any(
@@ -457,7 +495,9 @@ class Catalog:
                     or PurePosixPath(existing) in PurePosixPath(target).parents
                     for existing in paths
                 ):
-                    raise KitFlowError(f"Duplicate or reserved file target: {target}")
+                    raise KitFlowError(
+                        tr("Duplicate or reserved file target: {value1}", value1=target)
+                    )
                 paths.add(target)
                 is_link = source is not None and source.is_symlink()
                 kind = "symlink" if is_link else "file"
@@ -480,7 +520,7 @@ class Catalog:
 
                     if is_link or file_id != identity:
                         raise KitFlowError(
-                            "Block mode requires one regular text file, not a directory or link"
+                            tr("Block mode requires one regular text file, not a directory or link")
                         )
                     assert isinstance(content, bytes)
                     content = content.rstrip(b"\r\n") + b"\n" if content else b""
@@ -490,12 +530,12 @@ class Catalog:
                     is_link or file_id != identity
                 ):
                     raise KitFlowError(
-                        "Directory variables and alternatives require one regular file"
+                        tr("Directory variables and alternatives require one regular file")
                     )
                 additions = None
                 if "additions" in row:
                     if is_link or file_id != identity:
-                        raise KitFlowError("Manifest additions require one regular file")
+                        raise KitFlowError(tr("Manifest additions require one regular file"))
                     additions = tuple(
                         self.template(entry["template"])
                         for entry in row["additions"]
@@ -527,7 +567,7 @@ class Catalog:
                     if not isinstance(directory, str) or not re.fullmatch(
                         r"[A-Za-z_][A-Za-z0-9_]*", directory
                     ):
-                        raise KitFlowError("directory_env must be an environment variable name")
+                        raise KitFlowError(tr("directory_env must be an environment variable name"))
                     fragment = (
                         f'(\ncd "${{{directory}:?Set {directory} in mise.toml}}"\n{fragment}\n)'
                     )
@@ -539,16 +579,28 @@ class Catalog:
                     value = row[key]
                     expected = bool if key in {"hide", "quiet"} else str
                     if type(value) is not expected:
-                        raise KitFlowError(f"tasks.{key} must be {expected.__name__}")
+                        raise KitFlowError(
+                            tr(
+                                "tasks.{value1} must be {value3}",
+                                value1=key,
+                                value3=expected.__name__,
+                            )
+                        )
                     if key in options and options[key] != value:
-                        raise KitFlowError(f"Conflicting task metadata: {row['name']}.{key}")
+                        raise KitFlowError(
+                            tr(
+                                "Conflicting task metadata: {value1}.{value3}",
+                                value1=row["name"],
+                                value3=key,
+                            )
+                        )
                     options[key] = value
         for name, fragments in tasks.items():
             if not re.fullmatch(r"[a-zA-Z0-9_:-]+", name):
-                raise KitFlowError(f"Invalid task name: {name}")
+                raise KitFlowError(tr("Invalid task name: {value1}", value1=name))
             script = "set -eu\n" + "\n".join(dict.fromkeys(fragments)) + "\n"
             if "'''" in script:
-                raise KitFlowError(f"Triple single quote in task: {name}")
+                raise KitFlowError(tr("Triple single quote in task: {value1}", value1=name))
             options = "".join(
                 f"{key} = {json.dumps(value)}\n" for key, value in metadata[name].items()
             )
@@ -560,10 +612,10 @@ class Catalog:
         for row in env_rows:
             name = row["name"]
             if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name):
-                raise KitFlowError(f"Invalid environment key: {name}")
+                raise KitFlowError(tr("Invalid environment key: {value1}", value1=name))
             identity = f"env.{name}"
             if identity in result:
-                raise KitFlowError(f"Duplicate environment key: {name}")
+                raise KitFlowError(tr("Duplicate environment key: {value1}", value1=name))
             result[identity] = Artifact(
                 identity,
                 "mise.toml",

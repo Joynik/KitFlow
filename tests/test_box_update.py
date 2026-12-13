@@ -284,3 +284,39 @@ def test_upgrade_rolls_back_if_new_standard_breaks_personal_link(boxes):
         box_update.refresh_box(destination, lambda *_: True)
     assert box_update.snapshot(destination) == before
     assert link.read_text() == "Needed by my Box"
+
+
+def test_homebrew_refresh_once_per_version_and_retry(boxes, monkeypatch, tmp_path):
+    from types import SimpleNamespace
+
+    root, incoming = boxes
+    monkeypatch.setattr(settings, "box_path", lambda: root)
+    monkeypatch.setattr(source, "box_path", lambda: root)
+    monkeypatch.setattr(cli, "box_path", lambda: root)
+    monkeypatch.setattr(
+        cli, "__compiled__", SimpleNamespace(python_runtime_dir=tmp_path), raising=False
+    )
+    release = tmp_path / ".kitflow-homebrew"
+    release.write_text("1.0.0")
+    target = root / "standard/templates/ruff.toml"
+    original = target.read_bytes()
+    args = cli.parser().parse_args([])
+    cli.load_for_command(cli.parser().parse_args(["status"]))
+    cli.load_for_command(cli.parser().parse_args(["update", "--box", str(root)]))
+    assert target.read_bytes() == original
+    cli.run(args)
+    assert target.read_text() == "line-length = 120\n"
+    (incoming / "templates/ruff.toml").write_text("line-length = 99\n")
+    cli.run(args)
+    assert target.read_text() == "line-length = 120\n"
+    release.write_text("1.1.0")
+    with monkeypatch.context() as patch:
+        patch.setattr(cli, "refresh_box", offline)
+        cli.run(args)
+    assert (root / ".homebrew-version").read_text() == "1.0.0"
+    cli.load_for_command(cli.parser().parse_args(["update"]))
+    assert target.read_text() == "line-length = 99\n"
+
+
+def offline(*_):
+    raise OSError("offline")

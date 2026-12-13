@@ -11,6 +11,14 @@ use your local files.
 brew install joynik/tap/kitflow
 ```
 
+After a Homebrew upgrade, the next `kitflow`, `kitflow init` or `kitflow update` refreshes the
+standard Box automatically. This preserves personal overrides and leaves project updates to you.
+
+Run `kitflow settings` to choose English (default), Russian or Ukrainian, adjust the theme and
+configure backups. Run `kitflow` for the interactive menu. Use `kitflow history` to inspect previous
+changes and `kitflow undo` to review the latest backup before restoring it. See the
+[settings and backup guide](src/kitflow/INSTRUCTION.md#personal-settings).
+
 ## Install from source
 
 Requires Python 3.14 and uv:
