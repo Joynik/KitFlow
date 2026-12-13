@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## 0.23.2 — 2026-12-13
+
+### Fixed
+
+- Size file columns before the first render and avoid rebuilding the table on height-only resizes.
+- Explain file comparisons and ownership changes. Dim the unavailable update action and show why it
+  is unavailable.
+
 ## 0.23.1 — 2026-12-13
 
 ### Fixed
