@@ -4,7 +4,7 @@ import re
 import tomllib
 from pathlib import Path
 
-from kitflow.catalog import KitFlowError, safe_path
+from kitflow.catalog import CURRENT_SCHEMA, KitFlowError, safe_path
 from kitflow.i18n import tr
 
 SECTIONS = ("components", "files", "tasks", "env", "defaults", "steps")
@@ -13,13 +13,14 @@ SECTIONS = ("components", "files", "tasks", "env", "defaults", "steps")
 def read_data(root: Path) -> dict:
     path = safe_path(root, "kitflow-box.toml", allow_link=True)
     data = tomllib.loads(path.read_text(encoding="utf-8"))
-    if type(data.get("schema")) is not int or data["schema"] not in {1, 2, 3, 4}:
+    if type(data.get("schema")) is not int or data["schema"] != CURRENT_SCHEMA:
         raise KitFlowError(
-            tr("{value0}: unsupported catalog schema; expected 1, 2, 3 or 4", value0=path)
+            tr(
+                "{path}: unsupported catalog schema. Use schema {current} and explicit IDs.",
+                path=path,
+                current=CURRENT_SCHEMA,
+            )
         )
-    # Old profile exclusions no longer affect component-based project selections.
-    if data["schema"] < 3 and isinstance(data.get("disabled"), dict):
-        data["disabled"].pop("profiles", None)
     return data
 
 
@@ -31,12 +32,7 @@ def rows_by_id(data: dict, section: str) -> dict[str, dict]:
     for row in rows:
         if not isinstance(row, dict):
             raise KitFlowError(tr("{value0} entries must be tables", value0=section))
-        # Legacy task fragments remain addressable by their template stem.
         identity = row.get("id")
-        if identity is None and section == "tasks":
-            identity = Path(row.get("template", "")).stem
-        if identity is None and section == "env":
-            identity = row.get("name")
         if not isinstance(identity, str) or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_-]*", identity):
             raise KitFlowError(tr("Invalid {value1} ID: {value3}", value1=section, value3=identity))
         if identity in result:
@@ -64,7 +60,7 @@ def load_data(root: Path, standard: Path | None) -> tuple[dict, list[tuple[Path,
     if standard is not None:
         sources.append((standard, read_data(standard)))
     sources.append((root, read_data(root)))
-    combined = {"schema": max(data["schema"] for _, data in sources)}
+    combined = {"schema": CURRENT_SCHEMA}
     disabled = {}
     for _, data in sources:
         for section, values in disabled_ids(data).items():

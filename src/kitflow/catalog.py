@@ -110,8 +110,6 @@ class Catalog:
             from kitflow.layers import load_data
 
             self.data, self.sources = load_data(self.root, self.standard)
-            if self.data.get("schema") not in {1, 2, 3, 4}:
-                raise KitFlowError(tr("Unsupported catalog schema; expected 1, 2, 3 or 4"))
             for _, data in self.sources:
                 self.validate(data)
             self.validate(self.data)

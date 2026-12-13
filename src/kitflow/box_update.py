@@ -45,7 +45,7 @@ def refresh_box(
         validate_links(standard)
         if standard.is_symlink():
             raise KitFlowError(
-                tr("Cannot upgrade a linked standard box: {value1}", value1=standard)
+                tr("Cannot refresh a linked standard box: {value1}", value1=standard)
             )
         if personal.resolve().is_relative_to(
             standard.resolve()

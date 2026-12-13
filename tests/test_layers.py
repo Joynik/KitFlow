@@ -12,12 +12,12 @@ def layered(tmp_path):
     root = tmp_path / "box"
     shutil.copytree(Path(__file__).parent / "fixtures/catalog", root / "standard")
     (root / "personal").mkdir()
-    (root / "personal/kitflow-box.toml").write_text("schema = 1\n")
+    (root / "personal/kitflow-box.toml").write_text("schema = 4\n")
     return root
 
 
 def test_user_records_replace_whole_entries_and_add_components(layered):
-    (layered / "personal/kitflow-box.toml").write_text("""schema = 1
+    (layered / "personal/kitflow-box.toml").write_text("""schema = 4
 [[components]]
 id = "ruff"
 label = "My Ruff"

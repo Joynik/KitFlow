@@ -9,12 +9,13 @@ from rich.console import Console
 from rich.markdown import Markdown
 from rich.syntax import Syntax
 from rich.table import Table
+from rich.text import Text
 
 from kitflow import menus
 from kitflow.box_layout import validate_box_links
-from kitflow.box_migrations import plan_migrations, require_supported_migration
+from kitflow.box_migrations import BASELINE, plan_migrations, require_supported_migration
 from kitflow.box_update import refresh_box
-from kitflow.catalog import CURRENT_SCHEMA, Catalog, KitFlowError
+from kitflow.catalog import Catalog, KitFlowError
 from kitflow.check import configuration_issues
 from kitflow.engine import CONFIG, apply, atomic_write, parse_config, plan, read_file
 from kitflow.i18n import tr
@@ -79,7 +80,7 @@ def parser() -> argparse.ArgumentParser:
             "diff",
             "config",
             "check",
-            "upgrade",
+            "refresh",
             "show",
             "settings",
             "history",
@@ -106,7 +107,7 @@ def parser() -> argparse.ArgumentParser:
                 "  diff    " + tr("Show proposed file differences without applying them"),
                 "  config  " + tr("Show the local box location without creating it"),
                 "  check   " + tr("Validate the box and connected project without changing files"),
-                "  upgrade " + tr("Download and replace only the standard box in standard/"),
+                "  refresh " + tr("Download and replace only the standard box in standard/"),
                 "  show    "
                 + tr("Print generated content: show task NAME, show file PATH, show defaults"),
                 "          "
@@ -152,26 +153,12 @@ def parser() -> argparse.ArgumentParser:
 
 
 def choose_action(title: str, options: list[tuple[str, str]], default: str) -> str | None:
-    from kitflow.tui import ActionMenu
+    from kitflow.tui import ActionMenu, FileBrowser
+
+    if isinstance(options, menus.FileRows):
+        return FileBrowser(options, default).run()
 
     return ActionMenu(title, options, default).run()
-
-
-def warn_box_schema(root: Path):
-    from kitflow.layers import read_data
-
-    schema = read_data(root)["schema"]
-    if schema != CURRENT_SCHEMA:
-        console.print(
-            tr(
-                "Warning: {path} uses schema {schema}; this KitFlow version uses schema {current}. Review the catalog format and update the schema manually. The user catalog was not modified.",
-                path=root / "kitflow-box.toml",
-                schema=schema,
-                current=CURRENT_SCHEMA,
-            ),
-            style="yellow",
-            markup=False,
-        )
 
 
 def diff_text(content: bytes | str | None) -> str:
@@ -223,7 +210,7 @@ def brew_version() -> bytes | None:
     return marker.read_bytes() if marker.is_file() else None
 
 
-def record_upgrade(root: Path, version: bytes) -> None:
+def record_refresh(root: Path, version: bytes) -> None:
     try:
         atomic_write(root / ".homebrew-version", version)
     except OSError as error:
@@ -232,12 +219,12 @@ def record_upgrade(root: Path, version: bytes) -> None:
 
 def load_for_command(args: argparse.Namespace):
     check_links = args.command == "update"
-    if args.box or args.command not in (None, "init", "update"):
+    if args.box or args.command not in (None, "init", "update") or hasattr(args, "menu_action"):
         return load_box(args.box, check_links=check_links)
     version = brew_version()
     root = box_path()
     if (
-        not prefs["update.auto_upgrade_box"]
+        not prefs["update.auto_refresh_box"]
         or not version
         or root.is_symlink()
         or (root / "standard").is_symlink()
@@ -253,7 +240,7 @@ def load_for_command(args: argparse.Namespace):
         except (KitFlowError, OSError, UnicodeError) as error:
             console.print(
                 tr(
-                    "Box refresh failed: {error}. Using local Box. Retry with kitflow upgrade.",
+                    "Box refresh failed: {error}. Using local Box. Retry with kitflow refresh.",
                     error=error,
                 ),
                 style="yellow",
@@ -261,8 +248,130 @@ def load_for_command(args: argparse.Namespace):
             )
             return load_box(None, check_links=check_links)
     result = load_box(None, check_links=check_links)
-    record_upgrade(root, version)
+    record_refresh(root, version)
     return result
+
+
+def interactive_menu(args):
+    """Rebuild the plan after each action, including after settings and Box changes."""
+    from kitflow.tui import Report
+
+    root = args.project.resolve()
+    selected = None
+    notice = ""
+    catalog, _ = load_for_command(args)
+    while True:
+        snapshot = read_file(root / CONFIG)
+        connected = snapshot is not None
+        if args.command and not connected:
+            raise KitFlowError(tr("Run kitflow init first"))
+        title = f"KitFlow · {root.name} · Box "
+        options = []
+        if connected:
+            document = parse_config(root, snapshot)
+            applied = document.get("box_version", 0)
+            title += menus.version_label(applied, catalog.version)
+            try:
+                preview = plan(
+                    root,
+                    catalog,
+                    document["selection"]["components"],
+                    document,
+                    config_snapshot=snapshot,
+                )
+            except KitFlowError as error:
+                title += "\n" + str(error)
+                options = [("setup", tr("Change setup"))]
+            else:
+                pending = bool(
+                    preview.changes
+                    or applied < catalog.version
+                    or catalog.required_migration
+                    > max(BASELINE, document.get("migrated_box_version", 0))
+                )
+                options = menus.update_options()[:-1]
+                if not pending:
+                    options[0] = (
+                        "current",
+                        options[0][1].splitlines()[0] + "\n" + tr("No files need updating."),
+                    )
+                    title += "\n" + tr("Project is up to date")
+                elif prefs["update.show_summary"]:
+                    title += "\n" + menus.summary(preview)
+                    if any(c.conflict for c in preview.changes):
+                        title += " · " + tr("Local changes")
+        else:
+            title += str(catalog.version)
+            options.append(
+                ("init", menus.description("Set up project", "Add or remove project components."))
+            )
+        if not args.command:
+            if connected:
+                options.append(("history", menus.description("History", "List project backups")))
+            if not args.box:
+                options.append(
+                    (
+                        "refresh",
+                        menus.description(
+                            "Refresh standard Box",
+                            "Download templates from GitHub without changing the project.",
+                        ),
+                    )
+                )
+            options.extend(
+                [
+                    (
+                        "settings",
+                        menus.description("Settings", "Configure language, appearance and backups"),
+                    ),
+                    (
+                        "check",
+                        menus.description(
+                            "Check configuration",
+                            "Check the Box and project without making changes.",
+                        ),
+                    ),
+                    ("help", menus.description("Help", "Read the offline guide.")),
+                ]
+            )
+        options.append(("exit", menus.description("Exit", "Close KitFlow.")))
+        keys = [key for key, _ in options if key != "current"]
+        selected = choose_action(
+            title + ("\n" + notice if notice else ""),
+            options,
+            selected if selected and selected in keys else keys[0],
+        )
+        if not selected or selected == "exit":
+            return 0
+        if selected.startswith("redraw:"):
+            selected = selected.removeprefix("redraw:")
+            notice = ""
+            continue
+        notice = ""
+        if selected == "help":
+            Report(tr("Help"), read_instructions(args.box)).run()
+            continue
+        child = argparse.Namespace(**vars(args))
+        child.command = (
+            "update" if selected in ("ownership", "review", "files", "setup") else selected
+        )
+        child.menu_action = selected
+        if selected in ("history", "settings"):
+            child.box = None
+        try:
+            with console.capture() as capture:
+                status = run(child)
+            output = Text.from_ansi(capture.get()).plain.strip()
+            if selected == "refresh":
+                catalog, _ = load_box(args.box)
+                notice = output.replace("\n", " ")
+                continue
+            if selected == "check" or status:
+                Report(tr("Check configuration"), output).run()
+            elif output:
+                notice = output.splitlines()[-1]
+        except (KitFlowError, OSError, UnicodeError) as error:
+            Report(tr("Error"), str(error)).run()
 
 
 def run(args: argparse.Namespace) -> int:
@@ -295,16 +404,15 @@ def run(args: argparse.Namespace) -> int:
             console,
             sys.stdin.isatty(),
         )
-    if args.command == "upgrade":
+    if args.command == "refresh":
         if args.instruction or args.components is not None or args.manage:
-            raise KitFlowError(tr("upgrade does not accept project actions"))
+            raise KitFlowError(tr("refresh does not accept project actions"))
         destination = args.box.absolute() if args.box else box_path()
 
         count = refresh_box(destination, lambda *_: True)
         catalog = Catalog(destination)
         if not args.box and (version := brew_version()):
-            record_upgrade(destination, version)
-        warn_box_schema(catalog.root)
+            record_refresh(destination, version)
         console.print(f"{tr('Standard Box version')}: {catalog.version}")
         console.print(
             tr(
@@ -350,51 +458,15 @@ def run(args: argparse.Namespace) -> int:
     if args.command is None:
         if args.components is not None or args.manage or args.yes:
             raise KitFlowError(tr("Use init to select project components or apply a plan"))
-        catalog, _ = load_for_command(args)
         if sys.stdin.isatty() and sys.stdout.isatty():
-            connected = (args.project / CONFIG).is_file()
-            while True:
-                options = [("update", tr("Update project"))] if connected else []
-                options.append(("init", tr("Change setup" if connected else "Set up project")))
-                if connected:
-                    options.extend(
-                        [("manage-files", tr("Manage files")), ("history", tr("History"))]
-                    )
-                if not args.box:
-                    options.extend(
-                        [("upgrade", tr("Refresh standard Box")), ("settings", tr("Settings"))]
-                    )
-                options.extend(
-                    [
-                        ("check", tr("Check configuration")),
-                        ("help", tr("Help")),
-                        ("exit", tr("Exit")),
-                    ]
-                )
-                choice = choose_action(
-                    f"KitFlow · {args.project.resolve().name} · Box {catalog.version}",
-                    options,
-                    options[0][0],
-                )
-                if choice in (None, "exit"):
-                    return 0
-                if choice == "help":
-                    console.print(Markdown(read_instructions(args.box)))
-                    return 0
-                new = argparse.Namespace(**vars(args))
-                new.command = "update" if choice == "manage-files" else choice
-                new.ownership = choice == "manage-files"
-                if choice == "history":
-                    new.box = None
-                status = run(new)
-                if choice != "settings":
-                    return status
+            return interactive_menu(args)
+        catalog, _ = load_for_command(args)
         console.print(
             tr("Box ready: {path} (version {version})", path=catalog.root, version=catalog.version),
             markup=False,
         )
         console.print(
-            tr("Run kitflow upgrade to refresh standard/. Run kitflow init in a project.")
+            tr("Run kitflow refresh to refresh standard/. Run kitflow init in a project.")
         )
         return 0
     root = args.project.resolve()
@@ -418,14 +490,20 @@ def run(args: argparse.Namespace) -> int:
         and (not sys.stdin.isatty() or args.yes)
     ):
         raise KitFlowError(tr("Use --components for non-interactive init"))
+    if (
+        command == "update"
+        and not args.yes
+        and sys.stdin.isatty()
+        and sys.stdout.isatty()
+        and not hasattr(args, "menu_action")
+    ):
+        return interactive_menu(args)
     document = parse_config(root, config_snapshot)
     catalog, source = load_for_command(args)
     if command in {"init", "update"}:
         require_supported_migration(catalog.required_migration)
     applied_version = document.get("box_version", 0)
     cancelled = tr("Cancelled. No files were changed.")
-    if command == "update":
-        warn_box_schema(catalog.root)
     if command in {"init", "update"} and exists:
         if catalog.version and catalog.version < applied_version:
             raise KitFlowError(
@@ -471,48 +549,26 @@ def run(args: argparse.Namespace) -> int:
             document,
             config_snapshot=config_snapshot,
         )
-        title = f"{tr('Update project')} · {root.name} · Box {applied_version} → {catalog.version}"
+        title = f"{tr('Update project')} · {root.name} · Box {menus.version_label(applied_version, catalog.version)}"
         if prefs["update.show_summary"]:
             title += "\n" + menus.summary(preview_plan)
-        action = (
-            "ownership"
-            if getattr(args, "ownership", False)
-            else choose_action(title, menus.update_options(), "files")
+        action = getattr(args, "menu_action", None) or choose_action(
+            title, menus.update_options(), "files"
         )
         if action == "ownership":
-            request = menus.manage(preview_plan, catalog, choose_action)
-            if request is None:
-                return 0
-            item, resume = request
-            if resume:
-                preview_plan = plan(
-                    root,
-                    catalog,
-                    preview_plan.selected,
-                    preview_plan.document,
-                    config_snapshot=config_snapshot,
-                    reclaim_mise=frozenset({item.id}),
-                )
-                preview_plan.changes = [c for c in preview_plan.changes if c.artifact.id == item.id]
-                preview_plan.retiring_mise.clear()
-                if any(c.operation == "detach" for c in preview_plan.changes):
-                    raise KitFlowError(tr("Restore the missing KitFlow markers first"))
-            title = (
-                tr("Resume management" if resume else "Keep as user-owned")
-                + f" · {item.path} · {item.id}"
-            )
-            for change in preview_plan.changes:
-                if resume:
+
+            def compare(title, change):
+                if hasattr(args, "menu_action"):
+                    from kitflow.tui import Comparison
+
+                    Comparison(title, change.before, change.after).run()
+                else:
                     show_diff(change)
-                    change.decision = "apply"
-            if (
-                choose_action(
-                    title, [("apply", tr("Apply plan")), ("cancel", tr("Cancel"))], "cancel"
-                )
-                == "apply"
-            ):
+
+            candidate = menus.manage(preview_plan, catalog, choose_action, compare)
+            if candidate is not None:
                 validate_box_links(args.box or box_path())
-                apply(preview_plan, source)
+                apply(candidate, source)
                 console.print(tr("Configuration saved."))
             return 0
         if action in (None, "exit"):
@@ -660,16 +716,24 @@ def run(args: argparse.Namespace) -> int:
             answer = choose_action(title, actions, "cancel")
         if answer == "review":
             for change in reclaimed:
-                console.print(change.artifact.id, markup=False)
-                show_diff(change)
+                if hasattr(args, "menu_action"):
+                    from kitflow.tui import Comparison
+
+                    Comparison(change.artifact.id, change.before, change.after).run()
+                else:
+                    console.print(change.artifact.id, markup=False)
+                    show_diff(change)
             answer = choose_action("Apply this plan?", [actions[0], actions[-1]], "cancel")
         if answer != "apply":
             console.print(cancelled)
             return 0
     if command == "update":
         validate_box_links(args.box or box_path())
-    apply(result, source)
-    console.print(tr("Configuration saved."), style="green")
+    count = apply(result, source)
+    if hasattr(args, "menu_action") and count:
+        console.print(tr("Updated files: {count}", count=count))
+    else:
+        console.print(tr("Configuration saved."), style="green")
     return 0
 
 

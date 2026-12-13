@@ -14,7 +14,7 @@ def tree(tmp_path):
     (source / ".nested").mkdir()
     (source / ".nested" / ".hidden").write_bytes(b"\x00binary")
     (source / "empty").mkdir()
-    (box / "kitflow-box.toml").write_text("""schema = 1
+    (box / "kitflow-box.toml").write_text("""schema = 4
 [[components]]
 id = "editor"
 label = "Editor"

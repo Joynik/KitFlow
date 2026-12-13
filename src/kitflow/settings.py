@@ -23,7 +23,7 @@ OPTIONS = {
     "diff.line_numbers": (True, False),
     "diff.word_highlight": (True, False),
     "diff.context": (3, 5, 10, 0),
-    "update.auto_upgrade_box": (True, False),
+    "update.auto_refresh_box": (True, False),
     "update.show_summary": (True, False),
     "update.show_unchanged": (False, True),
     "init.select_recommended": (True, False),

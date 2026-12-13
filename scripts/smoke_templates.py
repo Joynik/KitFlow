@@ -15,7 +15,7 @@ with tempfile.TemporaryDirectory(prefix="kitflow-templates-") as temporary:
     (templates / ".nested/example.pdf").write_bytes(b"%PDF-1.7\n\x00\xff")
     (box / "skills/example").mkdir(parents=True)
     (templates / ".skill").symlink_to("../skills/example")
-    (box / "kitflow-box.toml").write_text("""schema = 1
+    (box / "kitflow-box.toml").write_text("""schema = 4
 [[components]]
 id = "example"
 label = "Example"

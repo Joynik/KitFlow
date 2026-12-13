@@ -6,7 +6,7 @@ from kitflow.wizard import Wizard
 
 @pytest.fixture
 def wizard_box(tmp_path):
-    (tmp_path / "kitflow-box.toml").write_text("""schema = 3
+    (tmp_path / "kitflow-box.toml").write_text("""schema = 4
 [[steps]]
 id = "languages"
 label = "Languages"

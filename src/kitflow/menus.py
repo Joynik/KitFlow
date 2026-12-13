@@ -1,17 +1,22 @@
 """Interactive menus. Decisions are returned to the same guarded project planner."""
 
+from copy import deepcopy
 from datetime import datetime
 from pathlib import Path
 
 from kitflow import history
 from kitflow.catalog import KitFlowError, safe_path
-from kitflow.engine import Change, is_excluded, read_entry, resolve_file_directories
+from kitflow.engine import CONFIG, Change, is_excluded, plan, read_entry, resolve_file_directories
 from kitflow.i18n import tr
 from kitflow.settings import prefs
 
 
 def description(title, details):
     return tr(title) + "\n  " + tr(details)
+
+
+def version_label(previous, current):
+    return f"{previous} → {current}" if previous != current else str(current)
 
 
 def update_options():
@@ -64,7 +69,18 @@ def origins(catalog):
     return sources
 
 
-def manage(result, catalog, choose):
+class FileRows(list):
+    """Keep filter and cursor state while opening nested file actions."""
+
+    def __init__(self):
+        super().__init__()
+        self.filter_index = 0
+        self.term = ""
+        self.scroll = 0
+        self.details = {}
+
+
+def manage(result, catalog, choose, compare):
     from kitflow.tui import Comparison
 
     document = result.document
@@ -76,8 +92,9 @@ def manage(result, catalog, choose):
             result.root, artifacts, result.snapshots.get("mise.toml")
         )
     sources = origins(catalog)
-    options = []
-    detached = {c.artifact.id for c in result.changes if c.operation == "detach"}
+    options = FileRows()
+    changes = {c.artifact.id: c for c in result.changes}
+    detached = {key for key, c in changes.items() if c.operation == "detach"}
     for key, item in artifacts.items():
         if item.kind == "defaults" or item.path == ".env":
             continue
@@ -91,21 +108,24 @@ def manage(result, catalog, choose):
             if item.kind == "block"
             else "KitFlow"
         )
-        change = next((c for c in result.changes if c.artifact.id == key), None)
-        status = tr(
+        change = changes.get(key)
+        status = (
             "Conflict"
             if change and change.conflict
             else change.operation
             if change
             else "unchanged"
         )
-        options.append((key, f"{item.path}  ·  {key}  ·  {tr(state)}  ·  {status}"))
+        component = item.key or key
+        origin = sources.get(key, ("", None))[0]
+        options.append((key, item.path))
+        options.details[key] = (component, state, status, origin)
     if not options:
         return None
     selected = options[0][0]
     while True:
-        selected = choose(tr("Manage files"), options + [("!back", tr("Back"))], selected)
-        if selected in (None, "!back"):
+        selected = choose(tr("Manage files"), options, selected)
+        if selected is None:
             return None
         item = artifacts[selected]
         owned = selected in detached or is_excluded(item, excluded, paths)
@@ -117,25 +137,59 @@ def manage(result, catalog, choose):
             actions.append(("standard", tr("Compare with standard")))
         if not item.once and selected not in detached:
             actions.append(("toggle", tr("Resume management" if owned else "Keep as user-owned")))
-        action = choose(
-            f"{item.path} · {selected}\n{origin}", actions + [("back", tr("Back"))], "back"
-        )
-        if action == "compare":
-            path = safe_path(result.root, item.path, allow_link=True)
-            Comparison(item.path, read_entry(path), item.content).run()
-        if action == "standard" and alternate:
-            Comparison(origin, item.content, read_entry(alternate), standard=True).run()
-        if action != "toggle":
-            continue
-        if owned:
-            paths.discard(item.path)
-            if not any(Path(p).name == item.exclusion_key for p in paths):
-                excluded.discard(item.exclusion_key)
-            document["selection"]["excluded"] = sorted(excluded)
-            document.setdefault("state", {})["excluded_paths"] = sorted(paths)
-            return item, True
+        action = "back"
+        heading = f"{tr('Manage files')} › {item.path} › {selected}"
+        while True:
+            action = choose(heading + "\n" + origin, actions + [("back", tr("Back"))], action)
+            if action == "compare":
+                path = safe_path(result.root, item.path, allow_link=True)
+                Comparison(heading, read_entry(path), item.content).run()
+            elif action == "standard" and alternate:
+                Comparison(heading, item.content, read_entry(alternate), standard=True).run()
+            elif action == "toggle":
+                candidate = ownership_plan(result, catalog, item, owned)
+                title = heading + " › " + tr("Resume management" if owned else "Keep as user-owned")
+                if owned:
+                    for change in candidate.changes:
+                        if item.kind != "block":
+                            compare(title, change)
+                        change.decision = "apply"
+                if (
+                    choose(title, [("apply", tr("Apply plan")), ("cancel", tr("Cancel"))], "cancel")
+                    == "apply"
+                ):
+                    return candidate
+            else:
+                break
+
+
+def ownership_plan(result, catalog, item, resume):
+    """Keep the preview intact when a user cancels the confirmation."""
+    if not resume:
+        result = deepcopy(result)
         result.changes = [Change(item, None, None, "detach", decision="keep")]
-        return item, False
+        return result
+    document = deepcopy(result.document)
+    paths = set(document.get("state", {}).get("excluded_paths", []))
+    paths.discard(item.path)
+    excluded = set(document["selection"].get("excluded", []))
+    if not any(Path(p).name == item.exclusion_key for p in paths):
+        excluded.discard(item.exclusion_key)
+    document["selection"]["excluded"] = sorted(excluded)
+    document.setdefault("state", {})["excluded_paths"] = sorted(paths)
+    candidate = plan(
+        result.root,
+        catalog,
+        result.selected,
+        document,
+        config_snapshot=result.snapshots[CONFIG],
+        reclaim_mise=frozenset({item.id}),
+    )
+    candidate.changes = [c for c in candidate.changes if c.artifact.id == item.id]
+    candidate.retiring_mise.clear()
+    if any(c.operation == "detach" for c in candidate.changes):
+        raise KitFlowError(tr("Restore the missing KitFlow markers first"))
+    return candidate
 
 
 def show_history(root, undo, choose, console, interactive):
@@ -156,39 +210,42 @@ def show_history(root, undo, choose, console, interactive):
         for _, label in options:
             console.print(label)
         return 0
-    selected = (
-        paths[0].name
-        if undo
-        else choose(tr("History"), options + [("exit", tr("Exit"))], options[0][0])
-    )
-    if selected in (None, "exit"):
-        return 0
-    path = next(p for p in paths if p.name == selected)
-    preview = path.read_bytes()
-    _, writes, _ = history.read_snapshot(root, path)
-    actions = [(f"file:{name}", name) for name in writes]
-    if path == paths[0]:
-        actions.append(("restore", tr("Undo latest change")))
+    selected = paths[0].name
     while True:
-        answer = choose(
-            tr("History") + " · " + tr("Compare"), actions + [("exit", tr("Exit"))], actions[0][0]
-        )
-        if answer in (None, "exit"):
+        if not undo:
+            selected = choose(tr("History"), options + [("exit", tr("Back"))], selected)
+            if selected in (None, "exit"):
+                return 0
+        path = next(p for p in paths if p.name == selected)
+        preview = path.read_bytes()
+        _, writes, _ = history.read_snapshot(root, path)
+        actions = [(f"file:{name}", name) for name in writes]
+        if path == paths[0]:
+            actions.append(("restore", tr("Undo latest change")))
+        answer = actions[0][0]
+        while True:
+            answer = choose(
+                tr("History") + " › " + tr("Compare"), actions + [("exit", tr("Back"))], answer
+            )
+            if answer in (None, "exit"):
+                break
+            if answer == "restore":
+                if (
+                    choose(
+                        tr("Undo latest change") + "?",
+                        [("restore", tr("Restore")), ("exit", tr("Cancel"))],
+                        "exit",
+                    )
+                    == "restore"
+                ):
+                    history.restore(root, path, preview)
+                    console.print(tr("Configuration saved."))
+                    return 0
+                continue
+            name = answer.removeprefix("file:")
+            Comparison(name, read_entry(root / name), writes[name]).run()
+        if undo:
             return 0
-        if answer == "restore":
-            if (
-                choose(
-                    tr("Undo latest change") + "?",
-                    [("restore", tr("Restore")), ("exit", tr("Cancel"))],
-                    "exit",
-                )
-                == "restore"
-            ):
-                history.restore(root, path, preview)
-                console.print(tr("Configuration saved."))
-            return 0
-        name = answer.removeprefix("file:")
-        Comparison(name, read_entry(root / name), writes[name]).run()
 
 
 def inspect_plan(result, choose):

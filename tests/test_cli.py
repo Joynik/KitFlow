@@ -130,7 +130,7 @@ def test_short_options_configure_another_project_and_restore_management(tmp_path
     assert tomllib.loads(config.read_text())["selection"]["excluded"] == []
 
 
-def test_update_migrates_file_exclusions_and_accepts_the_path_to_restore(tmp_path):
+def test_update_rejects_obsolete_exclusions_and_accepts_file_names(tmp_path):
     assert invoke(tmp_path, "init", "-c", "ruff", "-y").returncode == 0
     config = tmp_path / "kitflow.toml"
     config.write_text(config.read_text().replace("excluded = []", 'excluded = ["ruff"]'))
@@ -138,6 +138,11 @@ def test_update_migrates_file_exclusions_and_accepts_the_path_to_restore(tmp_pat
     custom = "line-length = 79\n"
     ruff.write_text(custom)
 
+    rejected = invoke(tmp_path, "update", "-y")
+    assert rejected.returncode == 2
+    assert "Use the file name ruff.toml" in rejected.stdout
+    assert ruff.read_text() == custom
+    config.write_text(config.read_text().replace('excluded = ["ruff"]', 'excluded = ["ruff.toml"]'))
     result = invoke(tmp_path, "update", "-y")
     assert result.returncode == 0, result.stdout + result.stderr
     assert tomllib.loads(config.read_text())["selection"]["excluded"] == ["ruff.toml"]
@@ -336,25 +341,21 @@ def test_update_without_changes_shows_message_without_table_or_confirmation(
     )
     output = capsys.readouterr().out
     assert "No files need updating." in output
-    assert "uses schema 1" in " ".join(output.split())
+    assert "unsupported catalog" not in output
     assert "Review plan" not in output
     assert "Configuration saved" not in output
     assert len(calls) == 1
 
 
-def test_schema_warning_preserves_older_catalog_and_is_quiet_for_current_schema(tmp_path, capsys):
+def test_old_catalog_requires_manual_update(tmp_path):
+    from kitflow.layers import read_data
+
     manifest = tmp_path / "kitflow-box.toml"
-    for schema in (1, 2, 3, 4):
+    for schema in (1, 2, 3):
         original = f"# Personal catalog\nschema = {schema}\n"
         manifest.write_text(original)
-        cli.warn_box_schema(tmp_path)
-        output = capsys.readouterr().out
-        if schema < 4:
-            assert f"uses schema {schema}" in output
-            assert "uses schema 4" in output
-            assert "manually" in output
-        else:
-            assert not output
+        with pytest.raises(cli.KitFlowError, match="Use schema 4"):
+            read_data(tmp_path)
         assert manifest.read_text() == original
 
 

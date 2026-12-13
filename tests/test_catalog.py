@@ -8,7 +8,7 @@ from kitflow.catalog import Catalog, KitFlowError, safe_path
 def test_dependencies_and_composed_tasks(tmp_path):
     (tmp_path / "python.sh").write_text("ruff check .\n")
     (tmp_path / "django.sh").write_text("python manage.py check\n")
-    (tmp_path / "kitflow-box.toml").write_text("""schema = 1
+    (tmp_path / "kitflow-box.toml").write_text("""schema = 4
 [[components]]
 id = "python"
 label = "Python"
@@ -19,10 +19,12 @@ label = "Django"
 category = "Frameworks"
 requires = ["python"]
 [[tasks]]
+id = "python"
 name = "lint"
 when = ["python"]
 template = "python.sh"
 [[tasks]]
+id = "django"
 name = "lint"
 when = ["django"]
 template = "django.sh"
@@ -68,7 +70,7 @@ def test_symlink_rejected(tmp_path):
     [
         '[[files]]\nid="same"\npath="a"\ntemplate="t"\n[[files]]\nid="same"\npath="b"\ntemplate="t"',
         '[[files]]\nid="file"\npath="x"\ntemplate="t"\nmode="invalid"',
-        '[[tasks]]\nname="lint"\ntemplate="t"\nwhen="python"',
+        '[[tasks]]\nid="lint"\nname="lint"\ntemplate="t"\nwhen="python"',
         '[[files]]\nid="project"\npath="PROJECT.md"\nempty=true',
         '[[files]]\nid="project"\npath="PROJECT.md"\nempty=true\nmode="once"\ntemplate="t"',
     ],
@@ -76,7 +78,7 @@ def test_symlink_rejected(tmp_path):
 def test_invalid_catalog_rejected(tmp_path, extra):
     (tmp_path / "t").write_text("echo test")
     (tmp_path / "kitflow-box.toml").write_text(
-        """schema = 1
+        """schema = 4
 [[components]]
 id = "python"
 label = "Python"
@@ -91,7 +93,7 @@ category = "Languages"
 def test_empty_document_does_not_need_a_template(tmp_path):
     from kitflow.engine import apply, load_config, plan
 
-    (tmp_path / "kitflow-box.toml").write_text("""schema = 1
+    (tmp_path / "kitflow-box.toml").write_text("""schema = 4
 [[components]]
 id = "base"
 label = "Base"

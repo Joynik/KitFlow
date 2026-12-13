@@ -1,4 +1,4 @@
-schema = 1
+schema = 4
 
 [[components]]
 id = "python"
@@ -42,16 +42,19 @@ template = "templates/ruff.toml"
 when = ["ruff"]
 
 [[tasks]]
+id = "ruff"
 name = "lint"
 template = "ruff.sh"
 when = ["ruff"]
 
 [[tasks]]
+id = "django"
 name = "lint"
 template = "django.sh"
 when = ["django"]
 
 [[env]]
+id = "PYTHONUNBUFFERED"
 name = "PYTHONUNBUFFERED"
 value = "1"
 when = ["python"]

@@ -49,7 +49,7 @@ def test_check_reports_an_env_entry_that_cannot_be_added(configurations):
     path = project / "mise.toml"
     path.write_text('env = { CUSTOM = "value" }\n')
     with (box / "kitflow-box.toml").open("a") as stream:
-        stream.write('\n[[env]]\nname="NEW_SETTING"\nvalue="example"\nwhen=["python"]\n')
+        stream.write('\n[[env]]\nid="new"\nname="NEW_SETTING"\nvalue="example"\nwhen=["python"]\n')
     before = snapshot(project)
     assert configuration_issues(box, project) == [
         (path, "Use a plain [env] table before adding managed environment entries")

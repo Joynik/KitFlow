@@ -15,7 +15,7 @@ def boxes(tmp_path, monkeypatch):
     incoming = tmp_path / "remote"
     shutil.copytree(fixture, destination / "standard")
     source.prepare_user_directories(destination / "personal")
-    (destination / "personal/kitflow-box.toml").write_text("schema = 1\n")
+    (destination / "personal/kitflow-box.toml").write_text("schema = 4\n")
     shutil.copytree(fixture, incoming)
     (incoming / "templates/ruff.toml").write_text("line-length = 120\n")
     monkeypatch.setattr(box_update, "seed_box", lambda path: shutil.copytree(incoming, path))
@@ -116,14 +116,13 @@ def test_explicit_update_applies_without_diffs_or_prompts(
         cli, "choose_action", lambda *_args, **_kwargs: pytest.fail("Unexpected prompt")
     )
     monkeypatch.setattr(cli, "Syntax", lambda *_args, **_kwargs: pytest.fail("Unexpected diff"))
-    assert cli.run(cli.parser().parse_args(["upgrade", *options])) == 0
+    assert cli.run(cli.parser().parse_args(["refresh", *options])) == 0
     assert (
         settings.box_path() / "standard/templates/ruff.toml"
     ).read_text() == "line-length = 120\n"
     output = capsys.readouterr().out
     assert "Standard box files changed: 1" in output
-    assert "uses schema 1" in " ".join(output.split())
-    assert "manually" in output
+    assert "unsupported catalog" not in output
     assert "incoming/" not in output
 
 
@@ -163,7 +162,7 @@ def test_invalid_standard_syntax_is_rejected_even_when_user_overrides_it(boxes):
     assert box_update.snapshot(destination) == before
 
 
-def test_upgrade_checks_jsonc_and_applies_personal_validation_rules(boxes):
+def test_refresh_checks_jsonc_and_applies_personal_validation_rules(boxes):
     destination, incoming = boxes
     template = incoming / "templates/config.json"
     template.write_text(
@@ -207,9 +206,9 @@ def test_snapshots_ignore_finder_metadata_in_all_layers(boxes):
     assert not (destination / "standard/.DS_Store").exists()
 
 
-def test_upgrade_rejects_project_actions():
-    for arguments in (["upgrade", "-c", "python"], ["upgrade", "-i"]):
-        with pytest.raises(KitFlowError, match="upgrade does not accept project actions"):
+def test_refresh_rejects_project_actions():
+    for arguments in (["refresh", "-c", "python"], ["refresh", "-i"]):
+        with pytest.raises(KitFlowError, match="refresh does not accept project actions"):
             cli.run(cli.parser().parse_args(arguments))
 
 
@@ -219,7 +218,7 @@ def test_old_box_subcommand_is_removed():
     assert error.value.code == 2
 
 
-def test_update_and_upgrade_use_linked_personal_box(boxes, tmp_path):
+def test_update_and_refresh_use_linked_personal_box(boxes, tmp_path):
     destination, _ = boxes
     personal = destination / "personal"
     vault = tmp_path / "vault"
@@ -238,7 +237,7 @@ def test_update_and_upgrade_use_linked_personal_box(boxes, tmp_path):
 
 
 @pytest.mark.parametrize("location", ["standard", "personal", "personal/templates/broken"])
-def test_broken_link_blocks_update_and_upgrade_before_writes(
+def test_broken_link_blocks_update_and_refresh_before_writes(
     boxes, tmp_path, monkeypatch, location
 ):
     destination, _ = boxes
@@ -252,13 +251,13 @@ def test_broken_link_blocks_update_and_upgrade_before_writes(
     link.symlink_to(tmp_path / "missing")
     before = box_update.snapshot(project)
     monkeypatch.setattr(box_update, "seed_box", lambda *_: pytest.fail("Unexpected download"))
-    for command in ("update", "upgrade"):
+    for command in ("update", "refresh"):
         with pytest.raises(KitFlowError, match=f"Unavailable symbolic link: .*{location}"):
             cli.run(cli.parser().parse_args([command, *options]))
     assert box_update.snapshot(project) == before
 
 
-def test_linked_standard_is_readable_but_upgrade_preserves_it(boxes, tmp_path, monkeypatch):
+def test_linked_standard_is_readable_but_refresh_preserves_it(boxes, tmp_path, monkeypatch):
     destination, _ = boxes
     standard = destination / "standard"
     vault = tmp_path / "shared"
@@ -267,13 +266,13 @@ def test_linked_standard_is_readable_but_upgrade_preserves_it(boxes, tmp_path, m
     assert Catalog(destination).render(["ruff"])["ruff"].content
     before = box_update.snapshot(vault)
     monkeypatch.setattr(box_update, "seed_box", lambda *_: pytest.fail("Unexpected download"))
-    with pytest.raises(KitFlowError, match="Cannot upgrade a linked standard box"):
+    with pytest.raises(KitFlowError, match="Cannot refresh a linked standard box"):
         box_update.refresh_box(destination, lambda *_: True)
     assert standard.readlink() == vault
     assert box_update.snapshot(vault) == before
 
 
-def test_upgrade_rolls_back_if_new_standard_breaks_personal_link(boxes):
+def test_refresh_rolls_back_if_new_standard_breaks_personal_link(boxes):
     destination, _ = boxes
     target = destination / "standard/retired.txt"
     target.write_text("Needed by my Box")

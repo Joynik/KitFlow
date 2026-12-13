@@ -48,6 +48,7 @@ async def test_wizard_settings_cancel_and_search():
     async with app.run_test(size=(80, 24)) as pilot:
         assert "Языки" in str(app.query_one("#question", Static).content)
         await pilot.press("f2", "right", "escape")
+        await pilot.click("#accept")
         assert tr("Settings") == "Настройки"
         await pilot.press("slash", "p", "y", "enter")
         assert app.query_one("#components").has_focus
@@ -132,7 +133,7 @@ def test_settings_and_personal_origin(monkeypatch):
     from kitflow.menus import origins
 
     settings.save_settings(
-        {**settings.defaults(), "interface.language": "uk", "update.auto_upgrade_box": False}
+        {**settings.defaults(), "interface.language": "uk", "update.auto_refresh_box": False}
     )
     root = settings.box_path()
     shutil.copytree(BOX, root / "standard")
@@ -201,3 +202,118 @@ def test_history_cli_restores_newest_only(tmp_path, monkeypatch):
     assert (tmp_path / "kitflow.toml").read_bytes() == first
     assert not (tmp_path / "ruff.toml").exists()
     assert len(history.entries(tmp_path)) == 1
+
+
+def test_refresh_is_the_only_box_command():
+    parser = cli.parser()
+    assert parser.parse_args(["refresh"]).command == "refresh"
+    assert "upgrade" not in parser.format_help()
+    with pytest.raises(SystemExit):
+        parser.parse_args(["upgrade"])
+
+
+@pytest.mark.parametrize("command", [[], ["update"]])
+def test_return_to_root_after_file_browser(tmp_path, monkeypatch, command):
+    run(tmp_path, "init", "-c", "ruff", "-y")
+    monkeypatch.setattr(cli.sys.stdin, "isatty", lambda: True)
+    monkeypatch.setattr(cli.sys.stdout, "isatty", lambda: True)
+    steps = iter(["ownership", None, "exit"])
+    defaults = []
+
+    def choose(title, options, default):
+        if title.startswith("KitFlow"):
+            assert "→" not in title
+            assert "Project is up to date" in title
+            assert "current" in dict(options)
+            defaults.append(default)
+        return next(steps)
+
+    monkeypatch.setattr(cli, "choose_action", choose)
+    assert run(tmp_path, *command) == 0
+    assert defaults == ["review", "ownership"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("size", [(66, 20), (136, 38)])
+async def test_file_filters_search_and_return(size):
+    from textual.widgets import DataTable
+
+    from kitflow.menus import FileRows
+    from kitflow.tui import FileBrowser
+
+    rows = FileRows()
+    rows.extend([("one", "a.txt"), ("two", "b.txt")])
+    rows.details = {
+        "one": ("a", "User", "unchanged", ""),
+        "two": ("b", "KitFlow", "Conflict", "personal/b"),
+    }
+    app = FileBrowser(rows, "one")
+    async with app.run_test(size=size) as pilot:
+        table = app.query_one(DataTable)
+        assert table.row_count == 2
+        await pilot.press("tab")
+        assert table.row_count == 1
+        await pilot.press("slash", "b", "enter")
+        assert rows.term == "b"
+        await pilot.press("enter")
+    assert app.return_value == "two"
+    app = FileBrowser(rows, "two")
+    async with app.run_test(size=size) as pilot:
+        assert app.query_one(DataTable).row_count == 1
+        assert "personal/b" in str(app.query_one("#origin", Static).content)
+        await pilot.click("#back")
+    assert app.return_value is None
+
+
+@pytest.mark.asyncio
+async def test_description_and_root_exit():
+    from kitflow.menus import update_options
+
+    app = ActionMenu("KitFlow · example", update_options(), "files")
+    async with app.run_test() as pilot:
+        await pilot.press("down")
+        assert "Compare files" in str(app.query_one("#description", Static).content)
+        await pilot.press("question_mark", "q")
+        assert not app.is_running or app.return_value is None
+
+
+def test_same_revision_still_detects_local_changes(tmp_path, monkeypatch):
+    box = tmp_path / "box"
+    shutil.copytree(BOX, box)
+    (box / ".version").write_text("16\n")
+    args = ["-b", str(box), "-p", str(tmp_path)]
+    assert cli.run(cli.parser().parse_args(["init", "-c", "ruff", "-y", *args])) == 0
+    monkeypatch.setattr(cli.sys.stdin, "isatty", lambda: True)
+    monkeypatch.setattr(cli.sys.stdout, "isatty", lambda: True)
+    screens = []
+
+    def choose(title, options, _default):
+        screens.append((title, dict(options)))
+        return "exit"
+
+    monkeypatch.setattr(cli, "choose_action", choose)
+    for value in (None, "line-length = 91\n"):
+        if value:
+            (tmp_path / "ruff.toml").write_text(value)
+        assert cli.run(cli.parser().parse_args(["update", *args])) == 0
+    assert "current" in screens[0][1]
+    assert "files" in screens[1][1]
+    assert "Conflicts" in screens[1][0]
+    assert all("Box 16" in title and "→" not in title for title, _ in screens)
+
+
+def test_cancel_file_ownership_returns_to_actions(tmp_path, monkeypatch):
+    run(tmp_path, "init", "-c", "ruff", "-y")
+    before = (tmp_path / "kitflow.toml").read_bytes()
+    monkeypatch.setattr(cli.sys.stdin, "isatty", lambda: True)
+    answers = iter(["ownership", "ruff", "toggle", "cancel", "back", None])
+    defaults = []
+
+    def choose(_title, _options, default):
+        defaults.append(default)
+        return next(answers)
+
+    monkeypatch.setattr(cli, "choose_action", choose)
+    assert run(tmp_path, "update") == 0
+    assert defaults[-2:] == ["toggle", "ruff"]
+    assert before == (tmp_path / "kitflow.toml").read_bytes()

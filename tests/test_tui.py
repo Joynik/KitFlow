@@ -53,7 +53,7 @@ async def test_navigator_mouse_and_dependency_removal_preserve_exclusions():
 async def test_ownership_groups_display_file_names_without_paths():
     catalog = Catalog(Path(__file__).parent / "fixtures/catalog")
     app = Configurator(
-        catalog, [], ["ruff", "nested/pytest.ini", "task.lint", "env.EXAMPLE"], existing=True
+        catalog, [], ["ruff.toml", "pytest.ini", "task.lint", "env.EXAMPLE"], existing=True
     )
     async with app.run_test(size=(100, 32)) as pilot:
         while app.step.id != "ownership":
@@ -78,7 +78,7 @@ async def test_ownership_groups_display_file_names_without_paths():
             False,
         ]
         await pilot.press("enter", "down", "enter")
-        assert app.model.excluded == {"ruff", "env.EXAMPLE"}
+        assert app.model.excluded == {"ruff.toml", "env.EXAMPLE"}
 
 
 @pytest.mark.asyncio

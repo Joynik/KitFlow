@@ -196,8 +196,6 @@ def is_excluded(artifact: Artifact, excluded: set[str], paths: set[str]) -> bool
     name = artifact.exclusion_key
     if artifact.kind not in {"file", "symlink", "block"}:
         return name in excluded
-    if ({artifact.id, artifact.path} - {name}).intersection(excluded):
-        return True
     if name not in excluded:
         return False
     return artifact.path in paths or not any(PurePosixPath(path).name == name for path in paths)
@@ -278,13 +276,10 @@ def plan(
         if artifact.kind not in {"file", "symlink", "block"}:
             continue
         name = artifact.exclusion_key
-        legacy = {artifact.id, artifact.path} - {name}
-        if legacy.intersection(excluded) or (name in excluded and name not in scoped_names):
+        if ({artifact.id, artifact.path} - {name}).intersection(excluded):
+            raise KitFlowError(tr("Use the file name {name} in selection.excluded.", name=name))
+        if name in excluded and name not in scoped_names:
             excluded_paths.add(artifact.path)
-    for artifact in candidates.values():
-        if artifact.path in excluded_paths and artifact.kind in {"file", "symlink", "block"}:
-            excluded.difference_update({artifact.id, artifact.path} - {artifact.exclusion_key})
-            excluded.add(artifact.exclusion_key)
     if excluded_paths or "excluded_paths" in state:
         state["excluded_paths"] = sorted(excluded_paths)
     result.document.setdefault("selection", {})["excluded"] = sorted(excluded)
@@ -541,7 +536,7 @@ def atomic_write(path: Path, content: bytes | str, mode: int | None = None):
 
 def apply(result: Plan, source: dict):
     with project_lock(result.root):
-        _apply(result, source)
+        return _apply(result, source)
 
 
 @contextmanager
@@ -664,6 +659,9 @@ def _apply(result: Plan, source: dict):
 
     with backup(result.root, result.snapshots, writes):
         write_files(result.root, result.snapshots, writes)
+    return sum(
+        name != CONFIG and result.snapshots.get(name) != after for name, after in writes.items()
+    )
 
 
 def write_files(root, snapshots, writes, restore_modes=None):

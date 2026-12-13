@@ -18,19 +18,20 @@ Copy `standard/templates/ruff.toml` to `personal/templates/ruff.toml` to customi
 You can point `personal/` at a directory in your Obsidian vault with a symbolic link. Move your
 personal Box into the vault first, then create the link at its former location. KitFlow can also
 read a linked `standard/` directory. Keep `standard/` as an ordinary directory for
-`kitflow upgrade`.
+`kitflow refresh`.
 
-`kitflow upgrade` replaces only the downloaded standard Box. Both `update` and `upgrade` stop and
+`kitflow refresh` replaces only the downloaded standard Box. Both `update` and `refresh` stop and
 identify any inaccessible Box link.
 
 ## Personal settings
 
 Run `kitflow settings` before or after the first Box download. F2 opens the same settings from a
 menu. Use Up/Down to select a setting and Left/Right to change it. Preview the language and colors
-before saving. **Defaults** resets the preview. Escape discards it. Reopen a menu to refresh all its
-labels. English is the fallback for untranslated content. The offline guide follows the interface
-language. To override it, add `INSTRUCTION.ru.md`, `INSTRUCTION.uk.md` or `INSTRUCTION.en.md` in
-`personal/`. A personal `INSTRUCTION.md` takes priority over bundled guides for all other languages.
+before saving. **Defaults** resets the preview. Escape asks before discarding changes. Reopen a menu
+to refresh all its labels. English is the fallback for untranslated content. The offline guide
+follows the interface language. To override it, add `INSTRUCTION.ru.md`, `INSTRUCTION.uk.md` or
+`INSTRUCTION.en.md` in `personal/`. A personal `INSTRUCTION.md` takes priority over bundled guides
+for all other languages.
 
 Settings live in `$XDG_CONFIG_HOME/kitflow/kitflow.toml` (normally
 `~/.config/kitflow/kitflow.toml`). The project file with the same name tracks components and
@@ -51,7 +52,7 @@ word_highlight = true
 context = 3 # surrounding lines in compact mode: 0, 3, 5, 10
 
 [update]
-auto_upgrade_box = true
+auto_refresh_box = true
 show_summary = true
 show_unchanged = false
 
@@ -63,7 +64,7 @@ enabled = true
 limit = 5 # 1, 5, 10, 20
 ```
 
-In an interactive terminal, `kitflow` opens the main menu. F1 shows help. Press / and enter a search
+In an interactive terminal, `kitflow` opens the main menu. ? shows help. Press / and enter a search
 term to jump to a matching component, menu item or file. Direct commands remain available for
 scripts. Use `kitflow -i` to read this guide offline.
 
@@ -94,14 +95,22 @@ deselections; new choices can introduce recommendations.
   confirm the plan. Escape cancels.
 - KitFlow saves resolved components and ownership checksums in `kitflow.toml`. Keep its state
   tables. Edit the selection with `init`, **Change setup**, or by editing the component list and
-  running `update`. Existing selections work after the removal of profiles; old profile files are
-  ignored.
+  running `update`.
 
-The standard Box has a numbered revision. `kitflow upgrade` installs the latest stamped revision.
-Each project records its applied revision in `kitflow.toml`. If a migration is needed,
-`kitflow update` prompts for it before showing the update menu. Legacy projects without a revision
-start at Box 0. The temporary transition to Box 1 tracks known Translation keys when Translation is
-enabled, or offers to remove them when it is disabled. It preserves other keys.
+The standard Box has a numbered revision. `kitflow refresh` downloads it without changing projects.
+`kitflow update` applies local templates to the project. Confirm required migrations separately.
+Confirmed migrations remain applied if you cancel the next step.
+
+KitFlow shows a version transition only when the revisions differ. Changes to personal templates or
+local files can require an update even at the same revision. When there is nothing to apply,
+automatic updates are disabled in the menu. Manual review remains available.
+
+Use Esc to return one level and Q to leave the root menu. In **Manage files**, press Tab to cycle
+through all entries, changes, conflicts, KitFlow and user ownership. Press / to filter rows by text.
+Submit an empty query to clear it. Enter opens actions for the highlighted row.
+
+Use schema 4 in `kitflow-box.toml` and assign each task fragment and environment entry a unique ID
+in its section. Store file names in `selection.excluded`. Keep the project schema at 1.
 
 `kitflow update` offers:
 
@@ -118,18 +127,19 @@ In **Choose changes manually**, all boxes start unchecked. Creation-only files a
 1. Use Enter or Right to review a file. Use Space on the file list to select the whole file.
 2. Move through edits with Up/Down. Compare current and proposed content side by side, or stacked in
    a narrow terminal. Use Space or Enter to select an edit; Left returns to files.
-3. Choose **Apply selected** to confirm. Escape cancels. KitFlow validates the resulting TOML and
-   checks that files still match the version you reviewed.
+3. Choose **Apply selected** to confirm. Escape returns to files, then asks before discarding
+   selections. KitFlow validates the resulting TOML and checks that files still match the version
+   you reviewed.
 
 Text files offer groups of changed lines. Binary files and links are selected as whole entries. For
 `mise.toml`, select a managed task, environment entry or box-defined setting. Detached tasks and
 settings outside the box defaults are preserved. Skipped changes can be reviewed later.
 
-Press F3 or Shift+F3 to move through changes, F4 to switch the layout and F6 to collapse unchanged
-lines. For a personal file template with a standard counterpart, F5 switches between the project
-comparison and a read-only comparison of both templates. The title identifies the template path for
-directly sourced files. Generated files can combine multiple sources. Use **Inspect plan** before
-confirming a regular update to revisit individual entries.
+Press N or P to move through changes, V to switch the layout and F6 to collapse unchanged lines. For
+a personal file template with a standard counterpart, F5 switches between the project comparison and
+a read-only comparison of both templates. The title identifies the template path for directly
+sourced files. Generated files can combine multiple sources. Use **Inspect plan** before confirming
+a regular update to revisit individual entries.
 
 ### Ownership and conflicts
 
@@ -137,7 +147,7 @@ Ordinary updates delete unchanged files from removed components after confirmati
 require a decision. **Update project** compares the current file with the proposed version. Red
 highlights removed lines and green highlights added lines. Choose **Use Box version** or
 **Delete file** to accept the proposal, **Skip once** to defer, **Keep as user-owned** to stop
-management, or **Exit** to cancel the plan. Confirm the plan to save decisions. During initial
+management, or **Back** to cancel the plan. Confirm the plan to save decisions. During initial
 setup, KitFlow adopts identical files. For untracked conflicts, choose who will manage the file or
 exit.
 
@@ -307,7 +317,7 @@ nested apps, move the initial files and set `prisma_config`, `prisma_schema_path
 | `kitflow settings` | Set the language, appearance and personal preferences |
 | `kitflow history` | Browse project backups |
 | `kitflow undo` | Review and restore the latest project backup |
-| `kitflow upgrade` | Refresh the standard box |
+| `kitflow refresh` | Refresh the standard box |
 | `kitflow init` | Choose or change project components |
 | `kitflow update` | Apply updates, review individual edits or change setup |
 | `kitflow status` / `kitflow diff` | List pending changes / show proposed differences |
@@ -343,5 +353,5 @@ are pending and 2 on error.
 To upgrade KitFlow, run `brew update` and `brew upgrade joynik/tap/kitflow`. The next `kitflow`,
 `kitflow init` or `kitflow update` refreshes the standard Box once per Homebrew version. KitFlow
 skips custom `--box` paths and linked standard directories. If the download fails, KitFlow warns
-you, uses the local Box and retries on the next eligible run. Run `kitflow upgrade` to retry
+you, uses the local Box and retries on the next eligible run. Run `kitflow refresh` to retry
 immediately. Your user-box `INSTRUCTION.md` takes priority when you run `kitflow -i`.

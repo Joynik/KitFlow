@@ -168,7 +168,7 @@ def test_first_use_downloads_wizard_definition_from_the_same_commit(tmp_path, mo
     shutil.copytree(Path(__file__).parent / "fixtures/catalog", fixture)
     manifest = fixture / "kitflow-box.toml"
     manifest.write_text(
-        manifest.read_text().replace("schema = 1", "schema = 3")
+        manifest.read_text()
         + '\n[[steps]]\nid="languages"\nlabel="Choose a language"\ncategories=["Languages"]\n'
     )
     calls = downloads(monkeypatch, fixture)

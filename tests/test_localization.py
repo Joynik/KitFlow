@@ -98,7 +98,7 @@ def test_offline_command_output(language, title, error, version, tmp_path):
 def test_guides_and_settings_are_usable(language):
     settings.prefs["interface.language"] = language
     guide = source.bundled_guide(language)
-    for command in ("history", "undo", "settings", "show", "upgrade", "init", "update"):
+    for command in ("history", "undo", "settings", "show", "refresh", "init", "update"):
         assert command in guide
     path = settings.settings_path()
     path.parent.mkdir(parents=True)

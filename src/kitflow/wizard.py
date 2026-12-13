@@ -59,7 +59,7 @@ class Wizard:
         )
         self.step_rows = sorted(catalog.data.get("steps", []), key=lambda row: row.get("order", 0))
         assigned = {name for row in self.step_rows for name in row["categories"]}
-        # Legacy catalogs and new user categories work without extra wizard definitions.
+        # User categories can omit custom wizard steps.
         for category in dict.fromkeys(c.category for c in catalog.components.values()):
             if category not in assigned:
                 self.step_rows.append(

@@ -15,13 +15,12 @@ tasks/             Shell fragments
 
 ## Layers and schema
 
-The `personal/` Box overlays `standard/`. Use `schema = 4` for new catalogs. KitFlow reads schemas
-1–3 and warns on older user schemas during updates. Migrate them by hand. Upgrade KitFlow before
-downloading a standard Box with a newer schema.
+The `personal/` Box overlays `standard/`. Only `schema = 4` is supported. Migrate older catalogs by
+hand. Upgrade KitFlow before downloading a standard Box with a newer schema.
 
 - Sections `components`, `steps`, `files`, `tasks`, `defaults` and `env` merge by ID. A replacement
   takes the original position and replaces the entire entry. New IDs append. IDs must be unique
-  within a section and layer. Legacy task IDs use the template stem; legacy env IDs use `name`.
+  within a section and layer. Task and environment entries require explicit IDs.
 - A user template overrides the same relative path in `standard/`. Directories merge file by file.
   An empty override supplies an empty file. Remove an override to restore the standard version.
 - To omit a standard entry, list its ID under `[disabled]` in the corresponding section. For
@@ -33,7 +32,7 @@ downloading a standard Box with a newer schema.
 Use `validation.toml` to override syntax checks by exact Box-relative template path. Its `[files]`
 table accepts `"jsonc"` for JSON with comments and trailing commas, and `"skip"` to skip syntax
 checks. The rule also applies to files generated from that template. Personal rules override
-standard rules for the same path. During upgrade, KitFlow first checks the incoming standard Box
+standard rules for the same path. During refresh, KitFlow first checks the incoming standard Box
 with its own rules, then checks the combined Box.
 
 ## Components and wizard steps
