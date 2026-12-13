@@ -227,7 +227,7 @@ once = false
 path = "mise.toml"
 kind = "task"
 key = "env:local"
-sha256 = "bb3be6a1ff16beca762a86612a74a11adb3dd66e084c7b791cdc776c2b97a7e7"
+sha256 = "46509294b82e9762977c7d7a408703e144b4306e542e2de4404672fb54c0e070"
 once = false
 
 [state.artifacts."defaults.task-shell"]
