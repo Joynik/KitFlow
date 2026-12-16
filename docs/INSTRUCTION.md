@@ -1,3 +1,12 @@
-# KitFlow instructions
+# KitFlow user guides
 
-See the [KitFlow user guide](../src/kitflow/INSTRUCTION.md).
+- [Set up the Box](../src/kitflow/INSTRUCTION.md#box-setup) and choose personal templates.
+- [Configure language, appearance and backups](../src/kitflow/INSTRUCTION.md#personal-settings).
+- [Create or update a project](../src/kitflow/INSTRUCTION.md#project-setup-and-updates).
+- [Review history and undo changes](../src/kitflow/INSTRUCTION.md#history-and-undo).
+- [Run and configure mise tasks](../src/kitflow/INSTRUCTION.md#run-and-configure-mise-tasks).
+- [Look up a command](../src/kitflow/INSTRUCTION.md#command-reference).
+- [Customize your Box](CATALOG.md) or start with the
+  [personal instructions example](examples/personal-instructions.toml).
+
+Run `kitflow -i` to read the full guide offline in your selected language.
