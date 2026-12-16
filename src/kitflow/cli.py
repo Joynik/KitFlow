@@ -62,7 +62,7 @@ def parser() -> argparse.ArgumentParser:
         "-v",
         action="version",
         help=tr("show program's version number and exit"),
-        version="KitFlow 0.23.2",
+        version="KitFlow 0.24.0",
     )
     result.add_argument(
         "--instruction",

@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+## 0.24.0 — 2026-12-16
+
+### Changed
+
+- Adapt the setup wizard and menus to smaller terminals. Cycle between actions and content with Tab
+  and Shift+Tab. Show progress for slow plan previews.
+
+### Fixed
+
+- Synchronize scrolling in file comparisons and keep conflict actions visible in short terminals.
+- Keep Cancel available after reviewing returned mise blocks.
+- Scroll long plans with the keyboard and show the full review button label.
+- Read current settings when opening the dialog and refresh translated menu titles after saving.
+
 ## 0.23.2 — 2026-12-13
 
 ### Fixed
