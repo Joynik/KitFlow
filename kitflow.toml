@@ -1,6 +1,6 @@
 schema = 1
 migrated_box_version = 1
-box_version = 17
+box_version = 18
 
 [selection]
 components = ["python", "ruff", "ty", "vulture", "deptry", "nuitka", "rumdl", "pytest", "env-example", "agents"]
@@ -24,7 +24,7 @@ once = true
 path = ".gitignore"
 kind = "block"
 key = ""
-sha256 = "6087c254f2bf6bc55e1bcbaa0590b9834fc853ad269c184cfeb85e493019ed66"
+sha256 = "c3c69516e4e7765f5378f0b1186539f81efab73ad4f59a27836716ef38f18e71"
 once = false
 
 [state.artifacts.pyproject]
@@ -73,14 +73,14 @@ once = false
 path = "AGENTS.md"
 kind = "file"
 key = ""
-sha256 = "e9308b50035fe9733fe3d5a63c2cfac5df1ffb38731a4e18d3a90cbbfc41a87b"
+sha256 = "437a0f788d259947a2037d8523c7588efd9722bd82b7594fffbfc31d92094864"
 once = false
 
 [state.artifacts.standards]
 path = "STANDARDS.md"
 kind = "file"
 key = ""
-sha256 = "d2c5de6f9c694ec7e9821902b226e11a45460a52e79be6fc901b9b50f32fd23d"
+sha256 = "2b8117b82c00b362fac40585d5bd2bf58c6212030b07cd3765b6519b0071fc7f"
 once = false
 
 [state.artifacts.tools]
@@ -235,6 +235,27 @@ path = "mise.toml"
 kind = "defaults"
 key = ""
 sha256 = "82b747009d13fd4229b2efae15b398bec1a11f60e76951e7aeb8fb8a23cf4268"
+once = true
+
+[state.artifacts.skills]
+path = "SKILLS.md"
+kind = "file"
+key = ""
+sha256 = "7de1f767e7be82b0cbbef1a241b9f22f340d186137a96ed43f861a2886414bb1"
+once = true
+
+[state.artifacts.test]
+path = "TEST.md"
+kind = "file"
+key = ""
+sha256 = "99ef632050c95d4940c1e75228e26670e1b7cca2a780fb104d455cbfdfc09206"
+once = false
+
+[state.artifacts.architecture]
+path = "ARCHITECTURE.md"
+kind = "file"
+key = ""
+sha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
 once = true
 [source]
 kind = "user-box"
