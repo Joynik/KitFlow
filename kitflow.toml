@@ -73,21 +73,21 @@ once = false
 path = "AGENTS.md"
 kind = "file"
 key = ""
-sha256 = "437a0f788d259947a2037d8523c7588efd9722bd82b7594fffbfc31d92094864"
+sha256 = "e60c3dc5315a7871c3256cd6dbf38b3277a0b1978d4c6376dcb2de22045783e2"
 once = false
 
 [state.artifacts.standards]
 path = "STANDARDS.md"
 kind = "file"
 key = ""
-sha256 = "2b8117b82c00b362fac40585d5bd2bf58c6212030b07cd3765b6519b0071fc7f"
+sha256 = "73e8a68001be22b1df55e1994e0f010135661b4738de1902cade10b6615a62f8"
 once = false
 
 [state.artifacts.tools]
 path = "TOOLS.md"
 kind = "file"
 key = ""
-sha256 = "d421eca3dc75c45363a5076c2e131c9679046d8ea164931854449beda66c96e3"
+sha256 = "6a0d2aabe7afa8e3e0eaa158d327ac911c76ddb53dc1b91e3f7b784e8f3bc100"
 once = false
 
 [state.artifacts."defaults.base"]
