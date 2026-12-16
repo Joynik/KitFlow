@@ -27,6 +27,14 @@ hand. Upgrade KitFlow before downloading a standard Box with a newer schema.
   example, `tasks = ["ruff-lint"]`. Unknown or duplicate IDs fail validation. Fix references to
   disabled components. Disabling a directory rule also disables its children.
 
+### Personal agent instructions
+
+The standard `agents` component manages only `AGENTS.md`. To keep the previous set, append the three
+`[[files]]` entries from [the example](examples/personal-instructions.toml) to
+`personal/kitflow-box.toml`. Keep a single `schema = 4` at the top. Place `TOOLS.md` and
+`STANDARDS.md` in `personal/templates/` before updating projects. Without those rules, updates can
+remove unchanged managed copies. The `project` rule creates an empty `PROJECT.md` once.
+
 ## Template validation
 
 Use `validation.toml` to override syntax checks by exact Box-relative template path. Its `[files]`

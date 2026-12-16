@@ -152,10 +152,10 @@ management, or **Back** to cancel the plan. Confirm the plan to save decisions. 
 setup, KitFlow adopts identical files. For untracked conflicts, choose who will manage the file or
 exit.
 
-- **Creation-only files** such as `README.md`, `PROJECT.md` and `pyproject.toml` are created when
-  absent. Ordinary updates preserve them. Language manifests also accept missing dependency and
-  configuration entries for selected tools. KitFlow keeps existing values and leaves these entries
-  in place if you later deselect the tool.
+- **Creation-only files** such as `README.md` and `pyproject.toml` are created when absent. Ordinary
+  updates preserve them. Language manifests also accept missing dependency and configuration entries
+  for selected tools. KitFlow keeps existing values and leaves these entries in place if you later
+  deselect the tool.
 - **Ignore files** (`.gitignore`, `.dockerignore`, `.vscodeignore`) update only inside `# <kitflow>`
   / `# </kitflow>`. Put personal rules inside `# <user>` / `# </user>`. Missing or damaged KitFlow
   markers leave the file untouched. To opt in an existing file, add an empty KitFlow block above

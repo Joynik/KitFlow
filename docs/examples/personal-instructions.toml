@@ -1,0 +1,22 @@
+schema = 4
+
+[[files]]
+id = "project"
+path = "PROJECT.md"
+empty = true
+when = ["agents"]
+mode = "once"
+
+[[files]]
+id = "standards"
+path = "STANDARDS.md"
+template = "templates/STANDARDS.md"
+when = ["agents"]
+mode = "managed"
+
+[[files]]
+id = "tools"
+path = "TOOLS.md"
+template = "templates/TOOLS.md"
+when = ["agents"]
+mode = "managed"

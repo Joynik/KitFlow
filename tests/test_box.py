@@ -9,7 +9,9 @@ def test_example_box_builds_basic_python_project(tmp_path):
     catalog = Catalog(root)
     selected = ["python", "ruff", "ty", "rumdl", "agents"]
     apply(plan(tmp_path, catalog, selected, load_config(tmp_path)), {"local": str(root)})
-    assert (tmp_path / "PROJECT.md").read_bytes() == b""
+    assert (tmp_path / "AGENTS.md").is_file()
+    for name in ("PROJECT.md", "TOOLS.md", "STANDARDS.md"):
+        assert not (tmp_path / name).exists()
     assert (tmp_path / "README.md").read_bytes() == b""
     assert (tmp_path / "ruff.toml").exists()
     assert not plan(tmp_path, catalog, selected, load_config(tmp_path)).changes
@@ -159,3 +161,38 @@ def test_standard_check_runs_only_checks_and_preserves_failure_status(tmp_path):
     assert result.returncode == 0
     assert log.read_text().count("custom-lint") == 1
     assert "ruff check" not in log.read_text()
+
+
+def test_personal_agent_instructions(tmp_path):
+    repo = Path(__file__).parents[1]
+    root = tmp_path / "catalog"
+    personal = root / "personal"
+    templates = personal / "templates"
+    templates.mkdir(parents=True)
+    (root / "standard").symlink_to(repo / "box", target_is_directory=True)
+    example = repo / "docs/examples/personal-instructions.toml"
+    (personal / "kitflow-box.toml").write_bytes(example.read_bytes())
+    for name in ("TOOLS.md", "STANDARDS.md"):
+        (templates / name).write_text(name)
+    project = tmp_path / "project"
+    project.mkdir()
+    selected = ["python", "agents"]
+
+    def update(catalog):
+        apply(plan(project, catalog, selected, load_config(project)), {})
+
+    update(Catalog(repo / "box"))
+    assert (project / "AGENTS.md").is_file()
+    for name in ("PROJECT.md", "TOOLS.md", "STANDARDS.md"):
+        assert not (project / name).exists()
+
+    catalog = Catalog(root)
+    update(catalog)
+    assert (project / "PROJECT.md").read_bytes() == b""
+    for name in ("TOOLS.md", "STANDARDS.md"):
+        assert (project / name).read_text() == name
+    (project / "PROJECT.md").write_text("Local notes")
+    (templates / "TOOLS.md").write_text("Updated tools")
+    update(Catalog(root))
+    assert (project / "PROJECT.md").read_text() == "Local notes"
+    assert (project / "TOOLS.md").read_text() == "Updated tools"

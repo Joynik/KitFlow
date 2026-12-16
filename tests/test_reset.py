@@ -10,7 +10,19 @@ from kitflow.tui import Components, ResetFiles
 
 
 def configured(tmp_path):
-    catalog = Catalog(Path(__file__).parents[1] / "box")
+    root = tmp_path / "catalog"
+    personal = root / "personal"
+    personal.mkdir(parents=True)
+    (root / "standard").symlink_to(Path(__file__).parents[1] / "box", target_is_directory=True)
+    (personal / "kitflow-box.toml").write_text("""schema = 4
+[[files]]
+id = "project"
+path = "PROJECT.md"
+empty = true
+when = ["agents"]
+mode = "once"
+""")
+    catalog = Catalog(root)
     apply(plan(tmp_path, catalog, ["python", "pytest", "agents"], load_config(tmp_path)), {})
     (tmp_path / "PROJECT.md").write_text("Personal project notes\n")
     path = tmp_path / "mise.toml"
@@ -109,7 +121,7 @@ def test_reset_cli_requires_file_selection_and_preserves_unselected_files(tmp_pa
 
     monkeypatch.setattr(cli, "choose_action", choose)
     args = cli.parser().parse_args(
-        ["update", "--box", str(catalog.root), "--project", str(tmp_path)]
+        ["update", "--box", str(catalog.root.parent), "--project", str(tmp_path)]
     )
     before = (tmp_path / "mise.toml").read_bytes()
     assert cli.run(args) == 0

@@ -297,7 +297,7 @@
 "Use a separate PostgreSQL database for Python tests." = "Окрема база PostgreSQL для тестів Python."
 "Generate example variables for the selected components." = "Додає приклади змінних вибраних компонентів."
 "Create an empty local environment file if it does not exist." = "Створює порожній локальний файл середовища, якщо його немає."
-"Generic agent instructions; an empty PROJECT.md is created once." = "Інструкції для агентів. Порожній PROJECT.md створюється один раз."
+"Create and manage AGENTS.md." = "Створювати й оновлювати AGENTS.md."
 "Another KitFlow command is changing the Box" = "Інша команда KitFlow змінює Box"
 "Symbolic link target is not a file or directory: {value1}" = "Посилання не вказує на файл або каталог: {value1}"
 "Unavailable symbolic link to Box directory: {value1}" = "Недоступне посилання на каталог Box: {value1}"

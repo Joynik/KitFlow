@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Changed
+
+- The standard Agent instructions component now creates only `AGENTS.md`. To keep managing
+  `TOOLS.md` and `STANDARDS.md`, add their rules and templates to Personal before updating projects.
+  Otherwise updates can delete unchanged managed copies. Existing creation-only `PROJECT.md` files
+  stay in place during ordinary updates.
+
 ## 0.24.0 — 2026-12-16
 
 ### Changed
