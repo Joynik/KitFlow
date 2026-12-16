@@ -7,6 +7,7 @@ import sqlite3
 import subprocess
 import sys
 import tomllib
+from contextlib import closing
 from pathlib import Path
 
 import pytest
@@ -118,7 +119,7 @@ def test_server_modes_use_the_selected_runtime_and_directory(tmp_path, server):
 def test_sqlite_backup_restore_preserves_data_and_refuses_overwrites(tmp_path, target):
     database = tmp_path / "data.sqlite3"
     backup = tmp_path / "backup.sql"
-    with sqlite3.connect(database) as connection:
+    with closing(sqlite3.connect(database)) as connection, connection:
         connection.execute("CREATE TABLE item(value TEXT)")
         connection.execute("INSERT INTO item VALUES ('original')")
     binaries = tmp_path / "bin"
@@ -151,10 +152,10 @@ def test_sqlite_backup_restore_preserves_data_and_refuses_overwrites(tmp_path, t
     content = backup.read_bytes()
     run("backup", 2)
     assert backup.read_bytes() == content
-    with sqlite3.connect(database) as connection:
+    with closing(sqlite3.connect(database)) as connection, connection:
         connection.execute("UPDATE item SET value='changed'")
     run("restore")
-    with sqlite3.connect(database) as connection:
+    with closing(sqlite3.connect(database)) as connection, connection:
         assert connection.execute("SELECT value FROM item").fetchone() == ("original",)
     before = database.read_bytes()
     for broken in (
@@ -467,7 +468,7 @@ def test_sqlite_prepare_uses_initialization_sql_and_preserves_existing_database(
     command = ["/bin/sh", "-eu", str(BOX / "tasks/sqlite-prepare.sh")]
     result = subprocess.run(command, env=env, capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
-    with sqlite3.connect(target) as connection:
+    with closing(sqlite3.connect(target)) as connection, connection:
         assert connection.execute("SELECT value FROM example").fetchone() == ("initial",)
     original = target.read_bytes()
     assert subprocess.run(command, env=env, capture_output=True).returncode == 2

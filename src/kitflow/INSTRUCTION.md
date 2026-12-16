@@ -91,8 +91,9 @@ recommendations when their steps open and lets you deselect them. Existing selec
 deselections; new choices can introduce recommendations.
 
 - Use Up/Down to move and Enter/Space to toggle. Right advances; Left returns. Mouse clicks work.
-- Tab reaches actions. Ctrl+S opens the selection review. Choose **Review files** to inspect and
-  confirm the plan. Escape cancels.
+- Tab and Shift+Tab cycle through the content and actions. Ctrl+S opens the review. Scroll with the
+  arrows, Page Up, Page Down, Home or End. Choose **Review files** to inspect and confirm the plan.
+  Escape cancels.
 - KitFlow saves resolved components and ownership checksums in `kitflow.toml`. Keep its state
   tables. Edit the selection with `init`, **Change setup**, or by editing the component list and
   running `update`.

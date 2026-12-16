@@ -239,7 +239,15 @@ def test_change_setup_reclaims_detached_mise_blocks(tmp_path, monkeypatch, capsy
 
     monkeypatch.setattr(cli.sys.stdin, "isatty", lambda: True)
     answers = iter(["setup", "review", "apply"] if review else ["setup", "apply"])
-    monkeypatch.setattr(cli, "choose_action", lambda *_args, **_kwargs: next(answers))
+
+    def choose(_title, options, default):
+        keys = dict(options)
+        assert default in keys
+        answer = next(answers)
+        assert answer in keys
+        return answer
+
+    monkeypatch.setattr(cli, "choose_action", choose)
     monkeypatch.setattr(Configurator, "run", lambda self: Selection(["python", "ruff"], []))
     capsys.readouterr()
     assert run("update") == 0

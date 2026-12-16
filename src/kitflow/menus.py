@@ -5,21 +5,29 @@ from datetime import datetime
 from pathlib import Path
 
 from kitflow import history
-from kitflow.catalog import KitFlowError, safe_path
-from kitflow.engine import CONFIG, Change, is_excluded, plan, read_entry, resolve_file_directories
-from kitflow.i18n import tr
+from kitflow.catalog import Artifact, Catalog, KitFlowError, safe_path
+from kitflow.engine import (
+    CONFIG,
+    Change,
+    Plan,
+    is_excluded,
+    plan,
+    read_entry,
+    resolve_file_directories,
+)
+from kitflow.i18n import MenuText, tr
 from kitflow.settings import prefs
 
 
-def description(title, details):
-    return tr(title) + "\n  " + tr(details)
+def description(title: str, details: str) -> MenuText:
+    return MenuText(lambda: tr(title) + "\n  " + tr(details))
 
 
-def version_label(previous, current):
+def version_label(previous: int, current: int) -> str:
     return f"{previous} → {current}" if previous != current else str(current)
 
 
-def update_options():
+def update_options() -> list[tuple[str, str]]:
     return [
         ("files", description("Update project", "Update managed files and resolve conflicts.")),
         (
@@ -32,7 +40,7 @@ def update_options():
     ]
 
 
-def summary(result):
+def summary(result: Plan) -> str:
     counts = {}
     for change in result.changes:
         key = change.decision if change.decision in ("skip", "keep") else change.operation
@@ -48,7 +56,7 @@ def summary(result):
     return " · ".join(parts) or tr("No files need updating.")
 
 
-def origins(catalog):
+def origins(catalog: Catalog) -> dict[str, tuple[str, Path | None]]:
     sources = {}
     for row in catalog.data.get("files", []):
         for identity, _, source in catalog.file_templates(row):
@@ -69,7 +77,7 @@ def origins(catalog):
     return sources
 
 
-class FileRows(list):
+class FileRows(list[tuple[str, str]]):
     """Keep filter and cursor state while opening nested file actions."""
 
     def __init__(self):
@@ -77,7 +85,7 @@ class FileRows(list):
         self.filter_index = 0
         self.term = ""
         self.scroll = 0
-        self.details = {}
+        self.details: dict[str, tuple[str, str, str, str]] = {}
 
 
 def manage(result, catalog, choose, compare):
@@ -160,9 +168,14 @@ def manage(result, catalog, choose, compare):
             )
             actions.append(("toggle", description(toggle, hint)))
         action = "back"
-        heading = f"{tr('Manage files')} › {item.path} › {selected}"
+
+        def file_title(path=item.path, identity=selected):
+            return f"{tr('Manage files')} › {path} › {identity}"
+
+        heading = MenuText(file_title)
+        subtitle = MenuText(lambda title=file_title, source=origin: title() + "\n" + source)
         while True:
-            action = choose(heading + "\n" + origin, actions + [("back", tr("Back"))], action)
+            action = choose(subtitle, actions + [("back", "Back")], action)
             if action == "compare":
                 path = safe_path(result.root, item.path, allow_link=True)
                 Comparison(heading, read_entry(path), item.content).run()
@@ -170,10 +183,12 @@ def manage(result, catalog, choose, compare):
                 Comparison(heading, item.content, read_entry(alternate), standard=True).run()
             elif action == "toggle":
                 candidate = ownership_plan(result, catalog, item, owned)
-                title = (
-                    heading
-                    + " › "
-                    + tr("Restore KitFlow management" if owned else "Keep as user-owned")
+                title = MenuText(
+                    lambda name=file_title, resume=owned: (
+                        name()
+                        + " › "
+                        + tr("Restore KitFlow management" if resume else "Keep as user-owned")
+                    )
                 )
                 if owned:
                     for change in candidate.changes:
@@ -181,7 +196,7 @@ def manage(result, catalog, choose, compare):
                             compare(title, change)
                         change.decision = "apply"
                 if (
-                    choose(title, [("apply", tr("Apply plan")), ("cancel", tr("Cancel"))], "cancel")
+                    choose(title, [("apply", "Apply plan"), ("cancel", "Cancel")], "cancel")
                     == "apply"
                 ):
                     return candidate
@@ -189,7 +204,7 @@ def manage(result, catalog, choose, compare):
                 break
 
 
-def ownership_plan(result, catalog, item, resume):
+def ownership_plan(result: Plan, catalog: Catalog, item: Artifact, resume: bool) -> Plan:
     """Keep the preview intact when a user cancels the confirmation."""
     if not resume:
         result = deepcopy(result)
@@ -203,12 +218,14 @@ def ownership_plan(result, catalog, item, resume):
         excluded.discard(item.exclusion_key)
     document["selection"]["excluded"] = sorted(excluded)
     document.setdefault("state", {})["excluded_paths"] = sorted(paths)
+    snapshot = result.snapshots[CONFIG]
+    assert not isinstance(snapshot, str)
     candidate = plan(
         result.root,
         catalog,
         result.selected,
         document,
-        config_snapshot=result.snapshots[CONFIG],
+        config_snapshot=snapshot,
         reclaim_mise=frozenset({item.id}),
     )
     candidate.changes = [c for c in candidate.changes if c.artifact.id == item.id]
@@ -229,7 +246,13 @@ def show_history(root, undo, choose, console, interactive):
     for path in paths:
         stamp = datetime.fromtimestamp(int(path.stem) / 1e9).strftime("%Y-%m-%d %H:%M:%S")
         items, _, _ = history.read_snapshot(root, path)
-        options.append((path.name, f"{stamp} · {tr('Files')}: {len(items)}"))
+        total = len(items)
+        options.append(
+            (
+                path.name,
+                MenuText(lambda when=stamp, count=total: f"{when} · {tr('Files')}: {count}"),
+            )
+        )
     if not interactive:
         if undo:
             raise KitFlowError(tr("Run interactively to restore files"))
@@ -239,7 +262,7 @@ def show_history(root, undo, choose, console, interactive):
     selected = paths[0].name
     while True:
         if not undo:
-            selected = choose(tr("History"), options + [("exit", tr("Back"))], selected)
+            selected = choose("History", options + [("exit", "Back")], selected)
             if selected in (None, "exit"):
                 return 0
         path = next(p for p in paths if p.name == selected)
@@ -247,19 +270,21 @@ def show_history(root, undo, choose, console, interactive):
         _, writes, _ = history.read_snapshot(root, path)
         actions = [(f"file:{name}", name) for name in writes]
         if path == paths[0]:
-            actions.append(("restore", tr("Undo latest change")))
+            actions.append(("restore", "Undo latest change"))
         answer = actions[0][0]
         while True:
             answer = choose(
-                tr("History") + " › " + tr("Compare"), actions + [("exit", tr("Back"))], answer
+                MenuText(lambda: tr("History") + " › " + tr("Compare")),
+                actions + [("exit", "Back")],
+                answer,
             )
             if answer in (None, "exit"):
                 break
             if answer == "restore":
                 if (
                     choose(
-                        tr("Undo latest change") + "?",
-                        [("restore", tr("Restore")), ("exit", tr("Cancel"))],
+                        MenuText(lambda: tr("Undo latest change") + "?"),
+                        [("restore", "Restore"), ("exit", "Cancel")],
                         "exit",
                     )
                     == "restore"
@@ -281,10 +306,17 @@ def inspect_plan(result, choose):
     for i, change in enumerate(result.changes):
         item = change.artifact
         label = change.operation if change.decision == "apply" else change.decision
-        options.append((str(i), f"{tr(label)}  ·  {item.path}  ·  {item.id}"))
+        options.append(
+            (
+                str(i),
+                MenuText(
+                    lambda key=label, entry=item: f"{tr(key)}  ·  {entry.path}  ·  {entry.id}"
+                ),
+            )
+        )
     selected = "back"
     while True:
-        selected = choose(tr("Not saved yet"), options + [("back", tr("Back"))], selected)
+        selected = choose("Not saved yet", options + [("back", "Back")], selected)
         if selected in (None, "back"):
             return
         change = result.changes[int(selected)]

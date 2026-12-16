@@ -32,29 +32,27 @@ OPTIONS = {
 }
 
 
-def defaults():
+def defaults() -> dict:
     return {key: values[0] for key, values in OPTIONS.items()}
 
 
 prefs = defaults()
 
 
-def settings_path():
+def settings_path() -> Path:
     return config_directory() / "kitflow.toml"
 
 
-def load_settings():
+def parse_settings(content: bytes) -> dict:
     import tomlkit
 
     from kitflow.catalog import KitFlowError
     from kitflow.i18n import tr
 
-    prefs.update(defaults())
+    values = defaults()
     path = settings_path()
-    if not path.exists():
-        return
     try:
-        data = tomlkit.parse(path.read_text()).unwrap()
+        data = tomlkit.parse(content.decode()).unwrap()
     except ValueError as error:
         raise KitFlowError(f"{tr('Invalid settings file')}: {path}: {error}") from error
     for key, choices in OPTIONS.items():
@@ -65,10 +63,16 @@ def load_settings():
         value = group.get(name, choices[0])
         if type(value) is not type(choices[0]) or value not in choices:
             raise KitFlowError(f"{path}: {key}. {tr('Allowed values')}: {choices}")
-        prefs[key] = value
+        values[key] = value
+    return values
 
 
-def save_settings(values):
+def load_settings() -> None:
+    path = settings_path()
+    prefs.update(parse_settings(path.read_bytes()) if path.exists() else defaults())
+
+
+def save_settings(values: dict) -> None:
     import tomlkit
 
     from kitflow.catalog import KitFlowError

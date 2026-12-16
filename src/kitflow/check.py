@@ -227,6 +227,15 @@ def configuration_issues(
                     issues.append((target, str(error)))
     if project is None:
         return issues
+    issues.extend(project_issues(project, catalog, layers, rules))
+    return list(dict.fromkeys(issues))
+
+
+def project_issues(
+    project: Path, catalog: Catalog | None, layers: tuple[Path, ...], rules: dict[str, str]
+) -> list[tuple[Path, str]]:
+    issues = []
+    errors = (KitFlowError, OSError, ValueError, TypeError)
     if not project.is_dir():
         issues.append((project, tr("Project directory does not exist")))
         return issues

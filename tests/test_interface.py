@@ -368,3 +368,113 @@ async def test_current_update_is_muted_and_skipped():
         assert muted.styles.text_style.dim
         await pilot.press("up", "enter")
     assert app.return_value == "exit"
+
+
+@pytest.mark.asyncio
+async def test_open_settings_reads_recent_external_changes():
+    settings.save_settings(settings.defaults())
+    app = ActionMenu("Menu", [("ok", "OK")], "ok")
+    async with app.run_test() as pilot:
+        settings.settings_path().write_text("[backup]\nenabled = false\n")
+        await pilot.press("f2", "right")
+        await pilot.click("#save")
+        await pilot.press("enter")
+    settings.load_settings()
+    assert settings.prefs["backup.enabled"] is False
+    assert settings.prefs["interface.language"] == "ru"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("lang", ["en", "ru", "uk"])
+@pytest.mark.parametrize("size", [(60, 16), (80, 24), (120, 36)])
+async def test_wizard_review_keyboard_and_layout(lang, size):
+    from textual.widgets import Button
+
+    settings.prefs["interface.language"] = lang
+    settings.prefs["interface.theme"] = "light" if size[0] == 80 else "dark"
+    app = Configurator(Catalog(BOX), [], [])
+    app.plan_summary = lambda _: "\n".join(f"item {i}" for i in range(40))
+    async with app.run_test(size=size) as pilot:
+        await pilot.pause()
+        assert app.query_one("#components").size.height >= 3
+        assert app.query_one("#steps").display == (size[0] >= 80)
+        await pilot.press("tab", "shift+tab")
+        assert app.focused is app.query_one("#components")
+        await pilot.press("shift+tab")
+        assert app.focused is app.query_one("#cancel")
+        await pilot.press("tab", "ctrl+s", "end")
+        await pilot.pause()
+        review = app.query_one("#review")
+        assert app.focused is review
+        assert review.scroll_y == review.max_scroll_y > 0
+        button = app.query_one("#next", Button)
+        assert button.size.width >= len(str(button.label))
+        await pilot.press("home")
+        await pilot.pause()
+        assert review.scroll_y == 0
+        await pilot.press("enter")
+    assert app.return_value is not None
+
+
+@pytest.mark.asyncio
+async def test_language_switch_preserves_file_name_and_refreshes_breadcrumb():
+    from kitflow.i18n import MenuText
+    from kitflow.menus import description
+
+    settings.prefs["interface.language"] = "ru"
+    title = MenuText(lambda: tr("Manage files") + " › Назад › AGENTS.md")
+    app = ActionMenu(
+        title,
+        [("compare", description("Project vs. Box", "Review file")), ("back", "Back")],
+        "compare",
+    )
+    async with app.run_test() as pilot:
+        await pilot.press("f2", "right")
+        await pilot.click("#save")
+        await pilot.pause()
+        assert app.heading == tr("Manage files") + " › Назад › AGENTS.md"
+        assert settings.prefs["interface.language"] == "uk"
+        assert app.options[0][1].startswith(tr("Project vs. Box"))
+        assert app.options[1][1] == tr("Back")
+        await pilot.press("escape")
+
+
+@pytest.mark.asyncio
+async def test_diff_panes_scroll_together():
+    from kitflow.comparisons import SyncedPane
+
+    lines = "\n".join(str(i) for i in range(90))
+    app = ConflictView("example", lines, lines.replace("17", "changed"), deleting=False)
+    async with app.run_test(size=(120, 30)) as pilot:
+        await pilot.pause()
+        left, right = app.query(SyncedPane)
+        left.scroll_to(y=12, animate=False)
+        await pilot.pause()
+        assert left.scroll_y == right.scroll_y == 12
+        right.scroll_to(y=3, animate=False)
+        await pilot.pause()
+        assert left.scroll_y == right.scroll_y == 3
+
+
+@pytest.mark.asyncio
+async def test_confirmation_missing_default_uses_cancel():
+    app = ActionMenu("Apply this plan?", [("apply", "Apply plan"), ("cancel", "Cancel")], "missing")
+    async with app.run_test() as pilot:
+        await pilot.press("enter")
+    assert app.return_value == "cancel"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("lang", ["en", "ru", "uk"])
+async def test_compact_conflict_keeps_both_versions_and_actions_visible(lang):
+    from textual.widgets import Button
+
+    settings.prefs["interface.language"] = lang
+    app = ConflictView("example", "old", "new", deleting=False)
+    async with app.run_test(size=(60, 16)) as pilot:
+        await pilot.pause()
+        assert app.query_one("#panes").has_class("stacked")
+        for widget in [app.query_one("#before"), app.query_one("#after"), *app.query(Button)]:
+            assert widget.region.height >= 1
+            assert 0 <= widget.region.y < widget.region.bottom <= 16
+        await pilot.press("escape")

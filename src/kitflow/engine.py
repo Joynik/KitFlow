@@ -201,6 +201,128 @@ def is_excluded(artifact: Artifact, excluded: set[str], paths: set[str]) -> bool
     return artifact.path in paths or not any(PurePosixPath(path).name == name for path in paths)
 
 
+def plan_candidates(
+    catalog: Catalog, records: dict, desired: dict[str, Artifact], *, reset: bool
+) -> dict[str, Artifact]:
+    creation_only = {
+        row["id"]
+        for row in getattr(catalog, "data", {}).get("files", [])
+        if row.get("mode") == "once"
+    }
+    creation_only.update(identity for identity, artifact in desired.items() if artifact.once)
+    block_ids = {
+        row["id"]
+        for row in getattr(catalog, "data", {}).get("files", [])
+        if row.get("mode") == "block"
+    }
+    for identity, record in records.items():
+        if identity.split("/", 1)[0] in creation_only:
+            record["once"] = True
+    candidates = dict(desired)
+    for identity, record in records.items():
+        if reset and identity not in desired:
+            continue
+        if identity not in candidates:
+            candidates[identity] = Artifact(
+                identity,
+                record["path"],
+                b"",
+                record.get("once", False),
+                "block" if identity in block_ids else record.get("kind", "file"),
+                record.get("key", ""),
+            )
+        elif record["path"] != candidates[identity].path and not candidates[identity].directory_var:
+            raise KitFlowError(
+                tr("Template path changed for {value1}; detach or remove it first", value1=identity)
+            )
+    return candidates
+
+
+def scope_exclusions(result: Plan, candidates: dict[str, Artifact], excluded: set[str]) -> set[str]:
+    state = result.document.setdefault("state", {})
+    excluded_paths = {
+        path for path in state.get("excluded_paths", []) if PurePosixPath(path).name in excluded
+    }
+    scoped_names = {PurePosixPath(path).name for path in excluded_paths}
+    for artifact in candidates.values():
+        if artifact.kind not in {"file", "symlink", "block"}:
+            continue
+        name = artifact.exclusion_key
+        if ({artifact.id, artifact.path} - {name}).intersection(excluded):
+            raise KitFlowError(tr("Use the file name {name} in selection.excluded.", name=name))
+        if name in excluded and name not in scoped_names:
+            excluded_paths.add(artifact.path)
+    if excluded_paths or "excluded_paths" in state:
+        state["excluded_paths"] = sorted(excluded_paths)
+    result.document.setdefault("selection", {})["excluded"] = sorted(excluded)
+    return excluded_paths
+
+
+def plan_file_change(
+    result: Plan,
+    artifact: Artifact,
+    target: Artifact | None,
+    path: Path,
+    current: bytes | str | None,
+    record: dict | None,
+    *,
+    reset: bool,
+) -> None:
+    if target and current is None and has_alternative(result, path, target.alternatives):
+        return
+    if target and target.additions is not None:
+        if isinstance(current, str):
+            return
+        assert isinstance(target.content, bytes)
+        content = target.content if current is None else current
+        if target.additions:
+            content = manifests.render_manifest(target.path, content, target.additions)
+        if current != content:
+            result.changes.append(
+                Change(artifact, current, content, "create" if current is None else "update")
+            )
+        return
+    if artifact.once and not reset:
+        if current is None and target and (not record or artifact.directory_var):
+            result.changes.append(Change(artifact, None, target.content, "create"))
+        return
+    if target and current == target.content:
+        if (
+            not record
+            or record.get("sha256") != digest(current)
+            or record.get("kind", "file") != target.kind
+        ):
+            result.changes.append(Change(artifact, current, target.content, "adopt"))
+        return
+    if not target and current is None:
+        result.changes.append(Change(artifact, None, None, "forget"))
+        return
+    conflict = (
+        not reset
+        and artifact.kind != "block"
+        and current is not None
+        and (
+            not record
+            or digest(current) != record.get("sha256")
+            or isinstance(current, str) != (record.get("kind", "file") == "symlink")
+        )
+    )
+    operation = "delete" if not target else "create" if current is None else "update"
+    if artifact.kind == "block" and not target:
+        operation = "remove-block"
+    result.changes.append(
+        Change(
+            artifact,
+            current,
+            target.content if target else None,
+            operation,
+            conflict,
+            "Locally modified or existing user file" if conflict else "",
+            "pending" if conflict else "apply",
+        )
+    )
+
+
 def plan(
     root: Path,
     catalog: Catalog,
@@ -233,56 +355,11 @@ def plan(
         for identity, record in records.items()
         if record.get("kind") in {"task", "env"} and identity not in desired
     }
-    creation_only = {
-        row["id"]
-        for row in getattr(catalog, "data", {}).get("files", [])
-        if row.get("mode") == "once"
-    }
-    creation_only.update(identity for identity, artifact in desired.items() if artifact.once)
-    block_ids = {
-        row["id"]
-        for row in getattr(catalog, "data", {}).get("files", [])
-        if row.get("mode") == "block"
-    }
-    for identity, record in records.items():
-        if identity.split("/", 1)[0] in creation_only:
-            record["once"] = True
+    candidates = plan_candidates(catalog, records, desired, reset=reset)
     desired_paths = {
         item.path for item in desired.values() if item.kind in {"file", "symlink", "block"}
     }
-    candidates = dict(desired)
-    for identity, record in records.items():
-        if reset and identity not in desired:
-            continue
-        if identity not in candidates:
-            candidates[identity] = Artifact(
-                identity,
-                record["path"],
-                b"",
-                record.get("once", False),
-                "block" if identity in block_ids else record.get("kind", "file"),
-                record.get("key", ""),
-            )
-        elif record["path"] != candidates[identity].path and not candidates[identity].directory_var:
-            raise KitFlowError(
-                tr("Template path changed for {value1}; detach or remove it first", value1=identity)
-            )
-    state = result.document.setdefault("state", {})
-    excluded_paths = {
-        path for path in state.get("excluded_paths", []) if PurePosixPath(path).name in excluded
-    }
-    scoped_names = {PurePosixPath(path).name for path in excluded_paths}
-    for artifact in candidates.values():
-        if artifact.kind not in {"file", "symlink", "block"}:
-            continue
-        name = artifact.exclusion_key
-        if ({artifact.id, artifact.path} - {name}).intersection(excluded):
-            raise KitFlowError(tr("Use the file name {name} in selection.excluded.", name=name))
-        if name in excluded and name not in scoped_names:
-            excluded_paths.add(artifact.path)
-    if excluded_paths or "excluded_paths" in state:
-        state["excluded_paths"] = sorted(excluded_paths)
-    result.document.setdefault("selection", {})["excluded"] = sorted(excluded)
+    excluded_paths = scope_exclusions(result, candidates, excluded)
     mise_data = None
     spans = {}
     for identity, artifact in candidates.items():
@@ -385,59 +462,7 @@ def plan(
                         )
                     )
                     continue
-        if target and current is None and has_alternative(result, path, target.alternatives):
-            continue
-        if target and target.additions is not None:
-            if isinstance(current, str):
-                continue
-            assert isinstance(target.content, bytes)
-            content = target.content if current is None else current
-            if target.additions:
-                content = manifests.render_manifest(target.path, content, target.additions)
-            if current != content:
-                result.changes.append(
-                    Change(artifact, current, content, "create" if current is None else "update")
-                )
-            continue
-        if artifact.once and not reset:
-            if current is None and target and (not record or artifact.directory_var):
-                result.changes.append(Change(artifact, None, target.content, "create"))
-            continue
-        if target and current == target.content:
-            if (
-                not record
-                or record.get("sha256") != digest(current)
-                or record.get("kind", "file") != target.kind
-            ):
-                result.changes.append(Change(artifact, current, target.content, "adopt"))
-            continue
-        if not target and current is None:
-            result.changes.append(Change(artifact, None, None, "forget"))
-            continue
-        conflict = (
-            not reset
-            and artifact.kind != "block"
-            and current is not None
-            and (
-                not record
-                or digest(current) != record.get("sha256")
-                or isinstance(current, str) != (record.get("kind", "file") == "symlink")
-            )
-        )
-        operation = "delete" if not target else "create" if current is None else "update"
-        if artifact.kind == "block" and not target:
-            operation = "remove-block"
-        result.changes.append(
-            Change(
-                artifact,
-                current,
-                target.content if target else None,
-                operation,
-                conflict,
-                "Locally modified or existing user file" if conflict else "",
-                "pending" if conflict else "apply",
-            )
-        )
+        plan_file_change(result, artifact, target, path, current, record, reset=reset)
     removed_components = set(document.get("selection", {}).get("components", [])) - set(selected)
     if not reset and (removed_components or result.retiring_mise):
         active_keys = set()
