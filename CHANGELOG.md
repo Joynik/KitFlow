@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.25.0 — 2026-12-16
+
 ### Changed
 
 - Press Left to return one level in the update menu. KitFlow asks before discarding selected edits.
