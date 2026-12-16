@@ -46,7 +46,10 @@ class Report(KitFlowApp[None]):
     Screen {align: center middle;}
     #report {width: 94%; height: 92%; border: round $accent; padding: 1 2;}
     """
-    BINDINGS = [Binding("escape", "close", "Back")]
+    BINDINGS = [
+        Binding("left", "close", "Back", priority=True),
+        Binding("escape", "close", show=False),
+    ]
 
     def __init__(self, title, content):
         super().__init__()
@@ -77,7 +80,8 @@ class FileBrowser(KitFlowApp[str | None]):
     """
     )
     BINDINGS = [
-        Binding("escape", "back", "Back"),
+        Binding("left", "back", "Back", priority=True),
+        Binding("escape", "back", show=False),
         Binding("tab", "filter", "Filter", priority=True),
     ]
     HELP = "Enter opens file actions. Tab changes the filter. Use / to search and submit an empty search to clear it."
@@ -219,6 +223,21 @@ class FileBrowser(KitFlowApp[str | None]):
         self.exit(None)
 
 
+class ActionList(ListView):
+    """Fit the action rows to the space left by the title and hints."""
+
+    def on_resize(self, event: Resize) -> None:
+        self.fit_rows(event.size.height)
+
+    def fit_rows(self, height: int) -> None:
+        count = len(self.children)
+        padded = height >= 3 * count
+        spaced = not padded and height >= 2 * count - 1
+        self.set_class(padded, "padded")
+        self.set_class(spaced, "spaced")
+        self.set_class(padded and height >= 3 * count + len(self.query(".section")), "grouped")
+
+
 class ActionMenu(KitFlowApp[str | None]):
     SEARCHABLE = True
 
@@ -230,7 +249,7 @@ class ActionMenu(KitFlowApp[str | None]):
             + (
                 tr("↑/↓ Choose · Enter Select · Esc Exit")
                 if self.root_menu
-                else tr("↑↓ Choose · Enter Select · Esc Back")
+                else tr("↑↓ Choose · Enter Select · ←/Esc Back")
             )
         )
         return text
@@ -260,18 +279,24 @@ class ActionMenu(KitFlowApp[str | None]):
     #menu.history { width: 90%; height: 90%; max-width: 140; }
     #title { height: auto; max-height: 5; margin-bottom: 1; text-style: bold; }
     #actions { height: 1fr; background: transparent; }
-    #actions ListItem { height: auto; padding: 0 1; }
-    #actions ListItem Label { width: 1fr; }
+    #actions ListItem { height: auto; background: transparent; }
+    #actions ListItem Label { width: 1fr; padding: 0 1; }
     #actions ListItem:disabled Label { color: $text-muted; text-style: dim; }
-    ListItem.-highlight { background: $panel; color: $accent; text-style: bold; }
-    #actions.spaced ListItem { margin-bottom: 1; }
-    #actions.grouped ListItem.section {margin-top: 1; border-top: solid $panel;}
-    #actions.grouped ListItem.section.-highlight {border-top: solid $accent;}
+    #actions ListItem.-hovered Label { background: $block-hover-background; }
+    #actions ListItem.-highlight Label { background: $panel; color: $accent; text-style: bold; }
+    #actions.padded ListItem Label { padding: 1; }
+    #actions.spaced ListItem { margin-top: 1; }
+    #actions.spaced ListItem:first-child { margin-top: 0; }
+    #actions.grouped ListItem.section { border-top: solid $panel; }
     #description { height: auto; min-height: 3; max-height: 4; border-top: solid $accent; }
     #keys { height: auto; max-height: 2; color: $foreground; }
     """
     )
-    BINDINGS = [Binding("escape", "cancel", "Exit"), Binding("q,й", "leave", show=False)]
+    BINDINGS = [
+        Binding("left", "parent_menu", show=False, priority=True),
+        Binding("escape", "cancel", "Exit"),
+        Binding("q,й", "leave", show=False),
+    ]
 
     def __init__(self, title: str, options: list[tuple[str, str]], default: str):
         super().__init__()
@@ -291,6 +316,10 @@ class ActionMenu(KitFlowApp[str | None]):
     def option_label(label):
         return Text(label.partition("\n")[0])
 
+    def action_parent_menu(self) -> None:
+        if not self.root_menu:
+            self.action_cancel()
+
     def action_leave(self) -> None:
         if self.root_menu:
             self.exit(None)
@@ -306,12 +335,7 @@ class ActionMenu(KitFlowApp[str | None]):
             self.spacing()
 
     def spacing(self) -> None:
-        actions = self.query_one("#actions", ListView)
         self.query_one("#menu").set_class(self.size.width < 80 or self.size.height < 22, "compact")
-        available = int(self.size.height * 0.86)
-        grouped = self.root_menu and available >= 16 + len(self.options)
-        actions.set_class(grouped, "grouped")
-        actions.set_class(available >= (17 if grouped else 13) + 2 * len(self.options), "spaced")
 
     @on(ListView.Highlighted, "#actions")
     def highlight(self) -> None:
@@ -326,12 +350,14 @@ class ActionMenu(KitFlowApp[str | None]):
             id="menu", classes="history" if self.heading.startswith(tr("History")) else ""
         ):
             yield Static(self.heading, id="title", markup=False)
-            yield ListView(
+            yield ActionList(
                 *(
                     ListItem(
                         Label(self.option_label(label), markup=False),
                         disabled=key == "current",
-                        classes="section" if key in {"setup", "history", "exit"} else "",
+                        classes="section"
+                        if self.root_menu and key in {"setup", "history", "exit"}
+                        else "",
                     )
                     for key, label in self.options
                 ),
@@ -350,7 +376,7 @@ class ActionMenu(KitFlowApp[str | None]):
             (
                 tr("↑/↓ Choose · Enter Select · Esc Exit")
                 if self.root_menu
-                else tr("↑↓ Choose · Enter Select · Esc Back")
+                else tr("↑↓ Choose · Enter Select · ←/Esc Back")
             )
             + " · ? "
             + tr("Help")
@@ -371,6 +397,14 @@ class ActionMenu(KitFlowApp[str | None]):
         )
         actions.focus()
         self.spacing()
+        # Reserve row padding before the first mouse hit test. Resize refines the budget.
+        compact = self.query_one("#menu").has_class("compact")
+        height = self.size.height - 3 if compact else int(self.size.height * 0.86) - 6
+        if self.query_one("#description").display:
+            height -= 3
+        if self.query_one("#keys").display:
+            height -= 1
+        self.query_one(ActionList).fit_rows(height)
 
     @on(ListView.Selected)
     def select_action(self, event: ListView.Selected):

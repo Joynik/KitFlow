@@ -41,5 +41,23 @@ jobs:
         with:
           enable-cache: true
           python-version: '3.14'
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          version: 2026.12.9
+          install: false
+      - name: Ensure integration test tools are available
+        run: |
+          if ! command -v sqlite3 >/dev/null; then
+            if [[ "$RUNNER_OS" == "Linux" ]]; then
+              sudo apt-get update
+              sudo apt-get install -y sqlite3
+            else
+              brew install sqlite
+              echo "$(brew --prefix sqlite)/bin" >> "$GITHUB_PATH"
+              export PATH="$(brew --prefix sqlite)/bin:$PATH"
+            fi
+          fi
+          mise --version
+          sqlite3 --version
       - run: uv sync --locked --group dev
       - run: uv run --no-sync pytest -q --cov=kitflow --cov-fail-under=80

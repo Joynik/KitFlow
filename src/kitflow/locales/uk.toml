@@ -531,7 +531,7 @@
 "Management" = "Керування"
 "KitFlow manages only the marked block." = "KitFlow керує лише позначеним блоком."
 "Enter opens file actions. Tab changes the filter. Use / to search and submit an empty search to clear it." = "Enter відкриває дії. Tab змінює фільтр. Натисніть / для пошуку. Порожній запит скидає пошук."
-"↑↓ Choose · Enter Select · Esc Back" = "↑↓ Вибір · Enter Відкрити · Esc Назад"
+"↑↓ Choose · Enter Select · ←/Esc Back" = "↑↓ Вибір · Enter Відкрити · ←/Esc Назад"
 "Discard unsaved changes?" = "Скасувати незбережені зміни?"
 "Updated files: {count}" = "Оновлено файлів: {count}"
 "Task" = "Завдання"

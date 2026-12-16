@@ -49,3 +49,6 @@ source-include = ["README.md"]
 [tool.vulture]
 min_confidence = 80
 exclude = [".venv/*", "*/.venv/*", "venv/*", "*/venv/*", "build/*", "dist/*"]
+
+[tool.coverage.run]
+patch = ["subprocess"]

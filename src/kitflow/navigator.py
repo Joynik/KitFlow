@@ -229,7 +229,6 @@ class Configurator(KitFlowApp[Selection | None]):
                     count=len(self.model.chosen),
                 )
             )
-            self.query_one("#back", Button).disabled = self.position == 0
             self.query_one("#next", Button).label = tr("Review files") if reviewing else tr("Next")
             self.query_one("#details", Static).update("")
         finally:
@@ -373,7 +372,10 @@ class Configurator(KitFlowApp[Selection | None]):
 
     @on(Button.Pressed, "#back")
     async def action_previous(self) -> None:
-        self.position = max(0, self.position - 1)
+        if self.position == 0:
+            self.action_cancel()
+            return
+        self.position -= 1
         await self.refresh_step()
         self.focus_current()
 

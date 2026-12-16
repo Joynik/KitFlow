@@ -395,3 +395,30 @@ def test_update_conflict_decisions(tmp_path, monkeypatch, decision):
     if decision == "quit":
         assert config.read_bytes() == data
     assert run("update", "-y") == (2 if decision in {"skip", "quit"} else 0)
+
+
+@pytest.mark.parametrize(
+    ("args", "message"),
+    [
+        (("show", "files"), "Run kitflow init first"),
+        (("show", "defaults", "extra"), "takes no target"),
+        (("show", "file"), "Use show task"),
+        (("show", "tasks", "--yes"), "show accepts"),
+        (("show", "file", "missing", "-c", "python"), "No generated file"),
+        (("show", "task", "missing", "-c", "python"), "No generated task"),
+        (("refresh", "-c", "python"), "refresh does not accept"),
+        (("undo", "--yes"), "Unexpected command options"),
+    ],
+)
+def test_invalid_commands_leave_project_intact(tmp_path, args, message):
+    project = tmp_path / "project"
+    project.mkdir()
+    marker = project / "notes"
+    marker.write_bytes(b"private notes")
+    result = invoke(project, *args)
+    assert result.returncode == 2
+    assert result.stdout.startswith("Error: ")
+    assert message in result.stdout
+    assert not result.stderr
+    assert list(project.iterdir()) == [marker]
+    assert marker.read_bytes() == b"private notes"

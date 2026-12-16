@@ -4,6 +4,9 @@
 
 ### Changed
 
+- Press Left to return one level in the update menu. KitFlow asks before discarding selected edits.
+- Give menu actions more space when the terminal allows it. Keep section dividers outside the
+  selection highlight.
 - The standard Agent instructions component now creates only `AGENTS.md`. To keep managing
   `TOOLS.md` and `STANDARDS.md`, add their rules and templates to Personal before updating projects.
   Otherwise updates can delete unchanged managed copies. Existing creation-only `PROJECT.md` files

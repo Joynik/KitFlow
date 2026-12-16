@@ -134,4 +134,5 @@ async def test_action_menu_keyboard_mouse_and_escape():
     app = ActionMenu("Choose action", options, "files")
     async with app.run_test(size=(80, 24)) as pilot:
         await pilot.press("escape")
+        assert not app.is_running
     assert app.return_value is None

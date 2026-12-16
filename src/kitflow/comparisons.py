@@ -253,7 +253,10 @@ class Comparison(DiffView[None]):
         if isinstance(self.heading, MenuText):
             self.query_one("#title", Static).update(self.heading.render())
 
-    BINDINGS = [Binding("escape", "close", "Back")]
+    BINDINGS = [
+        Binding("left", "close", "Back", priority=True),
+        Binding("escape", "close", show=False),
+    ]
 
     def __init__(self, title, current, proposed, *, standard=False):
         from kitflow.reset import display
@@ -308,7 +311,10 @@ class ConflictView(DiffView[str | None]):
     #consequence { height: auto; max-height: 2; }
     """
     )
-    BINDINGS = [Binding("escape", "cancel", "Back")]
+    BINDINGS = [
+        Binding("left", "cancel", "Back", priority=True),
+        Binding("escape", "cancel", show=False),
+    ]
 
     def __init__(self, path: str, current: str, proposed: str, *, deleting: bool):
         super().__init__()
@@ -382,7 +388,7 @@ class ResetFiles(DiffView[dict[str, set[int]] | None]):
     HELP = "Space selects. Return to files to apply. Esc cancels."
     BINDINGS = [
         Binding("right", "expand", "Review file", priority=True),
-        Binding("left", "collapse", "Back to files", priority=True),
+        Binding("left", "cancel", "Back", priority=True),
         Binding("enter", "enter", "Review / toggle", priority=True),
         Binding("escape", "cancel", "Cancel"),
     ]

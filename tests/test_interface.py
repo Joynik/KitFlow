@@ -1,5 +1,6 @@
 import shutil
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 from textual.widgets import Label, Static
@@ -270,6 +271,7 @@ async def test_file_filters_search_and_return(size):
         assert app.query_one(DataTable).row_count == 1
         assert "personal/b" in str(app.query_one("#origin", Static).content)
         await pilot.click("#back")
+        assert not app.is_running
     assert app.return_value is None
 
 
@@ -281,8 +283,15 @@ async def test_description_and_root_exit():
     async with app.run_test() as pilot:
         await pilot.press("down")
         assert "Compare files" in str(app.query_one("#description", Static).content)
-        await pilot.press("question_mark", "q")
-        assert not app.is_running or app.return_value is None
+        with patch.object(app, "notify", wraps=app.notify) as notification:
+            await pilot.press("question_mark")
+        notification.assert_called_once()
+        assert notification.call_args.kwargs["title"] == "Help"
+        assert "Compare files and select individual edits." in notification.call_args.args[0]
+        assert app.is_running
+        await pilot.press("q")
+        assert not app.is_running
+    assert app.return_value is None
 
 
 def test_same_revision_still_detects_local_changes(tmp_path, monkeypatch):
@@ -478,3 +487,59 @@ async def test_compact_conflict_keeps_both_versions_and_actions_visible(lang):
             assert widget.region.height >= 1
             assert 0 <= widget.region.y < widget.region.bottom <= 16
         await pilot.press("escape")
+
+
+@pytest.mark.asyncio
+async def test_action_highlight_excludes_divider_and_adapts_to_height():
+    from kitflow.menus import update_options
+
+    app = ActionMenu("KitFlow · example", update_options(), "exit")
+    async with app.run_test(size=(120, 36)) as pilot:
+        await pilot.pause()
+        rows = list(app.query("#actions ListItem"))
+        label = rows[-1].query_one(Label)
+        assert label.region.height == 3
+        assert label.region.y == rows[-1].region.y + 1
+        assert rows[-1].styles.background.a == 0
+        assert label.styles.background.a > 0
+        await pilot.press("up")
+        assert label.styles.background.a == 0
+        await pilot.resize_terminal(80, 24)
+        await pilot.pause()
+        assert rows[1].region.y > rows[0].region.bottom
+        await pilot.resize_terminal(60, 16)
+        await pilot.pause()
+        assert label.region.height == 1
+        await pilot.press("down", "enter")
+    assert app.return_value == "exit"
+
+
+def test_update_left_returns_to_manual_review_without_writes(tmp_path, monkeypatch):
+    import asyncio
+
+    from kitflow.tui import ResetFiles
+
+    assert run(tmp_path, "init", "-c", "ruff", "-y") == 0
+    (tmp_path / "ruff.toml").write_text("# local edits\n")
+    before = {p: p.read_bytes() for p in tmp_path.iterdir() if p.is_file()}
+    monkeypatch.setattr(cli.sys.stdin, "isatty", lambda: True)
+    monkeypatch.setattr(cli.sys.stdout, "isatty", lambda: True)
+    defaults = []
+
+    def choose(title, _options, default):
+        assert title.startswith("KitFlow")
+        defaults.append(default)
+        return "review" if len(defaults) == 1 else "exit"
+
+    async def leave(app):
+        async with app.run_test() as pilot:
+            await pilot.press("left")
+            assert not app.is_running
+        return app.return_value
+
+    monkeypatch.setattr(cli, "choose_action", choose)
+    monkeypatch.setattr(ResetFiles, "run", lambda app: asyncio.run(leave(app)))
+    assert run(tmp_path, "update") == 0
+    assert len(defaults) == 2
+    assert defaults[-1] == "review"
+    assert {p: p.read_bytes() for p in tmp_path.iterdir() if p.is_file()} == before
