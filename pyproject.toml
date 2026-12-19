@@ -21,17 +21,20 @@ dev = [
   "pytest>=9.2.0",
   "pytest-asyncio>=1.5.0",
   "pytest-cov>=7.1.0",
-  "ruff>=0.17.7",
-  "ty>=1.4.0",
+  "ruff>=0.17.8",
+  "ty>=1.5.0",
   "vulture>=2.16",
 ]
 build = [
-  "nuitka>=4.4.3",
+  "nuitka>=4.4.4",
 ]
 
 [build-system]
 requires = ["uv_build>=0.13.15,<0.14"]
 build-backend = "uv_build"
+
+[tool.coverage.run]
+patch = ["subprocess"]
 
 [tool.deptry]
 ignore_notebooks = true
@@ -49,6 +52,3 @@ source-include = ["README.md"]
 [tool.vulture]
 min_confidence = 80
 exclude = [".venv/*", "*/.venv/*", "venv/*", "*/venv/*", "build/*", "dist/*"]
-
-[tool.coverage.run]
-patch = ["subprocess"]
