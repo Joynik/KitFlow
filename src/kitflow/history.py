@@ -8,7 +8,15 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from kitflow.catalog import KitFlowError, safe_path
-from kitflow.engine import CONFIG, atomic_write, digest, project_lock, read_entry, write_files
+from kitflow.engine import (
+    CONFIG,
+    RollbackError,
+    atomic_write,
+    digest,
+    project_lock,
+    read_entry,
+    write_files,
+)
 from kitflow.i18n import tr
 from kitflow.settings import prefs
 
@@ -74,6 +82,17 @@ def backup(root, snapshots, writes):
     atomic_write(path, json.dumps(items).encode(), 0o600)
     try:
         yield
+    except RollbackError as error:
+        # A normal undo checks every entry against its post-write state.
+        remaining = {name: row for name, row in items.items() if name in error.failed_paths}
+        try:
+            if remaining:
+                atomic_write(path, json.dumps(remaining).encode(), 0o600)
+            else:
+                path.unlink(missing_ok=True)
+        except OSError as cleanup:
+            raise error from cleanup
+        raise
     except BaseException:
         path.unlink(missing_ok=True)
         raise

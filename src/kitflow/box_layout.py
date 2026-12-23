@@ -1,13 +1,10 @@
 """Resolve and validate the two local Box layers."""
 
-import fcntl
-import os
 import stat
-from collections.abc import Generator
-from contextlib import contextmanager
 from pathlib import Path
 
 from kitflow.i18n import tr
+from kitflow.locking import directory_lock
 
 
 def present(path: Path) -> bool:
@@ -22,19 +19,8 @@ def layer_paths(root: Path) -> tuple[Path, Path | None]:
     return root, None
 
 
-@contextmanager
-def locked_box(root: Path) -> Generator[None]:
-    from kitflow.catalog import KitFlowError
-
-    descriptor = os.open(root, os.O_RDONLY)
-    try:
-        try:
-            fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError as error:
-            raise KitFlowError(tr("Another KitFlow command is changing the Box")) from error
-        yield
-    finally:
-        os.close(descriptor)
+def locked_box(root: Path):
+    return directory_lock(root, tr("Another KitFlow command is changing the Box"))
 
 
 def resolve_layer(path: Path) -> Path:

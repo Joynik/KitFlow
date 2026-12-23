@@ -1,11 +1,9 @@
 """Read-only planning and guarded, rollback-capable application."""
 
-import fcntl
 import hashlib
 import os
 import re
 import tempfile
-from contextlib import contextmanager
 from copy import deepcopy
 from dataclasses import dataclass, field, replace
 from pathlib import Path, PurePosixPath
@@ -16,6 +14,7 @@ import tomlkit
 from kitflow import file_blocks, manifests, mise
 from kitflow.catalog import Artifact, Catalog, KitFlowError, known_fields, safe_path
 from kitflow.i18n import tr
+from kitflow.locking import directory_lock
 
 CONFIG = "kitflow.toml"
 
@@ -501,23 +500,61 @@ def plan(
     return result
 
 
-def preview_files(result: Plan) -> dict[str, tuple[bytes | str | None, bytes | str | None]]:
-    """Render the exact selected-file candidates without writing anything."""
-    after = {}
+def render_writes(result: Plan):
+    """Render selected changes and track only settings added by KitFlow."""
+    writes: dict[str, bytes | str | None] = {}
+    state = result.document.get("state", {})
+    seeded_keys = set(map(tuple, state.get("seeded_mise_keys", [])))
+    snapshot = result.snapshots.get("mise.toml")
+    assert not isinstance(snapshot, str)
+    original = (snapshot or b"").decode()
+    text = original
+    edits: list[tuple[Artifact, bytes | None]] = []
+    retained_mise = {
+        change.decision
+        for change in result.changes
+        if change.artifact.id in result.retiring_mise
+        and (change.decision in {"skip", "keep"} or change.operation == "detach")
+    }
     for change in result.changes:
-        if change.operation in {"detach", "forget", "adopt"}:
+        if change.decision in {"skip", "keep"} or change.operation in {"detach", "forget", "adopt"}:
             continue
         artifact = change.artifact
-        before = after.get(artifact.path, result.snapshots.get(artifact.path))
-        if artifact.kind in {"task", "env", "defaults"}:
-            assert not isinstance(before, str)
-            after[artifact.path] = update_mise((before or b"").decode(), change).encode()
+        if artifact.kind in {"file", "symlink"}:
+            writes[artifact.path] = change.after
         elif artifact.kind == "block":
+            before = result.snapshots.get(artifact.path)
             assert not isinstance(before, str)
             assert not isinstance(change.after, str)
-            after[artifact.path] = file_blocks.replace(before, change.after)
+            writes[artifact.path] = file_blocks.replace(before, change.after)
+        elif artifact.kind in {"task", "env"} and change.operation != "reclaim":
+            assert not isinstance(change.after, str)
+            edits.append((artifact, change.after))
         else:
-            after[artifact.path] = change.after
+            # Defaults and ownership changes must see all preceding edits.
+            text = mise.replace_many(text, edits)
+            edits.clear()
+            if change.operation == "cleanup-settings":
+                if retained_mise != {"skip"}:
+                    seeded_keys.difference_update(change.setting_keys)
+                if retained_mise:
+                    continue
+            if artifact.kind == "defaults":
+                before_keys = mise.setting_keys(mise.parse(text))
+                text = update_mise(text, change)
+                seeded_keys.update(mise.setting_keys(mise.parse(text)) - before_keys)
+            else:
+                text = update_mise(text, change)
+    text = mise.replace_many(text, edits)
+    if text != original:
+        mise.parse(text)
+        writes["mise.toml"] = text.encode()
+    return writes, seeded_keys
+
+
+def preview_files(result: Plan) -> dict[str, tuple[bytes | str | None, bytes | str | None]]:
+    """Render the exact selected-file candidates without writing anything."""
+    after, _ = render_writes(result)
     return {
         name: (result.snapshots.get(name), content)
         for name, content in after.items()
@@ -564,17 +601,8 @@ def apply(result: Plan, source: dict):
         return _apply(result, source)
 
 
-@contextmanager
-def project_lock(root):
-    descriptor = os.open(root, os.O_RDONLY)
-    try:
-        try:
-            fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError as error:
-            raise KitFlowError(tr("Another KitFlow command is updating this project")) from error
-        yield
-    finally:
-        os.close(descriptor)
+def project_lock(root: Path):
+    return directory_lock(root, tr("Another KitFlow command is updating this project"))
 
 
 def _apply(result: Plan, source: dict):
@@ -589,33 +617,14 @@ def _apply(result: Plan, source: dict):
     excluded = set(selection.get("excluded", []))
     state = document.setdefault("state", {})
     excluded_paths = set(state.get("excluded_paths", []))
-    seeded_keys = set(map(tuple, state.get("seeded_mise_keys", [])))
     records = state.setdefault("artifacts", {})
     document["source"] = source
-    writes: dict[str, bytes | str | None] = {}
-    mise_snapshot = result.snapshots.get("mise.toml")
-    assert not isinstance(mise_snapshot, str)
-    mise_text = (mise_snapshot or b"").decode()
-    retained_mise = {
-        change.decision
-        for change in result.changes
-        if change.artifact.id in result.retiring_mise
-        and (change.decision in {"skip", "keep"} or change.operation == "detach")
-    }
+    writes, seeded_keys = render_writes(result)
     for change in result.changes:
         artifact = change.artifact
         if change.decision == "skip":
             continue
         if change.operation == "cleanup-settings":
-            if retained_mise:
-                if retained_mise - {"skip"}:
-                    seeded_keys.difference_update(change.setting_keys)
-                continue
-            updated = update_mise(mise_text, change)
-            if updated != mise_text:
-                mise_text = updated
-                writes["mise.toml"] = updated.encode()
-            seeded_keys.difference_update(change.setting_keys)
             continue
         if change.decision == "keep" or change.operation == "detach":
             excluded.add(artifact.exclusion_key)
@@ -626,23 +635,6 @@ def _apply(result: Plan, source: dict):
         if change.operation == "forget":
             records.pop(artifact.id, None)
             continue
-        if artifact.kind == "block":
-            if change.operation != "adopt":
-                snapshot = result.snapshots.get(artifact.path)
-                assert not isinstance(snapshot, str)
-                assert not isinstance(change.after, str)
-                writes[artifact.path] = file_blocks.replace(snapshot, change.after)
-        elif artifact.kind in {"file", "symlink"}:
-            if change.operation != "adopt":
-                writes[artifact.path] = change.after
-        else:
-            before_keys = (
-                mise.setting_keys(mise.parse(mise_text)) if artifact.kind == "defaults" else set()
-            )
-            mise_text = update_mise(mise_text, change)
-            if artifact.kind == "defaults":
-                seeded_keys.update(mise.setting_keys(mise.parse(mise_text)) - before_keys)
-            writes["mise.toml"] = mise_text.encode()
         excluded_paths.discard(artifact.path)
         if not any(PurePosixPath(path).name == artifact.exclusion_key for path in excluded_paths):
             excluded.discard(artifact.exclusion_key)
@@ -667,8 +659,6 @@ def _apply(result: Plan, source: dict):
         document["box_version"] = result.box_version
     if seeded_keys or "seeded_mise_keys" in state:
         state["seeded_mise_keys"] = [list(key) for key in sorted(seeded_keys)]
-    if "mise.toml" in writes:
-        mise.parse(mise_text)
     writes[CONFIG] = tomlkit.dumps(document).encode()
     for name, before in result.snapshots.items():
         path = (
@@ -687,6 +677,15 @@ def _apply(result: Plan, source: dict):
     return sum(
         name != CONFIG and result.snapshots.get(name) != after for name, after in writes.items()
     )
+
+
+class RollbackError(KitFlowError):
+    def __init__(self, cause, failures):
+        self.failed_paths = set(failures)
+        details = ", ".join(f"{name}: {error}" for name, error in failures.items())
+        super().__init__(
+            tr("Write failed ({cause}). Could not restore: {details}", cause=cause, details=details)
+        )
 
 
 def write_files(root, snapshots, writes, restore_modes=None):
@@ -711,19 +710,28 @@ def write_files(root, snapshots, writes, restore_modes=None):
             modes[name] = (
                 path.stat().st_mode & 0o777 if not path.is_symlink() and path.exists() else None
             )
-            changed.append(name)
             if content is None:
                 path.unlink(missing_ok=True)
             else:
                 atomic_write(path, content, (restore_modes or modes)[name])
-    except BaseException:
+            changed.append(name)
+    except BaseException as cause:
+        failures = {}
         for name in reversed(changed):
-            path = root / name
-            before = snapshots.get(name)
-            if before is None:
-                path.unlink(missing_ok=True)
-            else:
-                atomic_write(path, before, modes[name])
+            try:
+                path = root / name
+                before = snapshots.get(name)
+                if before is None:
+                    path.unlink(missing_ok=True)
+                else:
+                    atomic_write(path, before, modes[name])
+            except Exception as error:
+                failures[name] = error
         for directory in reversed(directories):
-            directory.rmdir()
+            try:
+                directory.rmdir()
+            except OSError as error:
+                failures[str(directory.relative_to(root))] = error
+        if failures:
+            raise RollbackError(cause, failures) from cause
         raise

@@ -419,6 +419,8 @@
 "{value0} entries must be tables" = "Записи {value0} должны быть таблицами"
 "Cannot extend {value1}: {value3}" = "Не удалось дополнить {value1}: {value3}"
 "Environment markers must wrap exactly {value1}" = "Между метками окружения должна быть только переменная {value1}"
+"Write failed ({cause}). Could not restore: {details}" = "Ошибка записи ({cause}). Не удалось восстановить: {details}"
+"Mise section {section} must be a table" = "Раздел {section} в mise.toml должен быть таблицей"
 "Invalid mise.toml: {value1}" = "Ошибка в mise.toml: {value1}"
 "Managed environment entries must be inside a plain [env] table" = "Управляемые переменные должны находиться в обычной таблице [env]"
 "Mise defaults cannot change managed task or environment blocks" = "Настройки mise по умолчанию не могут менять управляемые блоки задач и окружения"

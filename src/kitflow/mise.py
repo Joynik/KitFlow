@@ -7,7 +7,7 @@ import tomllib
 from kitflow.catalog import Artifact, KitFlowError
 from kitflow.i18n import tr
 
-MARKER = re.compile(r"^# kitflow:(begin|end) ([A-Za-z0-9_.:-]+)\s*$", re.MULTILINE)
+MARKER = re.compile(r"^# kitflow:(begin|end) ([A-Za-z0-9_.:-]+)[ \t]*\r?$", re.MULTILINE)
 DEFAULT_SECTIONS = ("vars", "env", "settings", "task_config")
 HEADER = re.compile(r"^[ \t]*\[.*\][ \t]*(?:#.*)?\r?$", re.MULTILINE)
 TOKENS = re.compile(
@@ -108,10 +108,17 @@ def dotenv_examples(defaults: list[tuple[dict, bytes]], env_rows: list[dict]) ->
     return tuple("\n".join([f"# {section}", *entries]) for section, entries in groups.items())
 
 
+def entry_table(data: dict, section: str) -> dict:
+    table = data.get(section, {})
+    if not isinstance(table, dict):
+        raise KitFlowError(tr("Mise section {section} must be a table", section=section))
+    return table
+
+
 def validate_span(text: str, artifact: Artifact, span: tuple[int, int, str]):
     payload = parse(span[2])
     if artifact.kind == "task":
-        if set(payload) != {"tasks"} or set(payload["tasks"]) != {artifact.key}:
+        if set(payload) != {"tasks"} or set(entry_table(payload, "tasks")) != {artifact.key}:
             raise KitFlowError(
                 tr("Task markers must wrap exactly task {value1}", value1=artifact.key)
             )
@@ -126,36 +133,66 @@ def validate_span(text: str, artifact: Artifact, span: tuple[int, int, str]):
 
 
 def replace(text: str, artifact: Artifact, content: bytes | None) -> str:
-    owned = blocks(text)
-    span = owned.get(artifact.id)
-    if span:
-        validate_span(text, artifact, span)
-    wrapped = ""
-    if content is not None:
-        wrapped = (
-            f"# kitflow:begin {artifact.id}\n{content.decode().rstrip()}\n"
-            f"# kitflow:end {artifact.id}\n"
-        )
-    if span:
-        return text[: span[0]] + wrapped + text[span[1] :]
-    if content is None:
+    return replace_many(text, [(artifact, content)])
+
+
+def replace_many(text: str, edits: list[tuple[Artifact, bytes | None]]) -> str:
+    """Apply distinct managed entries against one snapshot, retaining insertion order."""
+    if not edits:
         return text
-    if artifact.kind == "task":
-        return text + ("\n" if text else "") + wrapped
-    match = re.search(r"^\[env\][ \t]*(?:#.*)?(?:\r?\n|$)", structural_text(text), re.MULTILINE)
-    if match:
-        prefix = text[: match.end()]
-        if not prefix.endswith("\n"):
-            prefix += "\n"
-        return prefix + wrapped + text[match.end() :]
-    if "env" in parse(text):
-        raise KitFlowError(tr("Use a plain [env] table before adding managed environment entries"))
-    return text + ("\n" if text else "") + "[env]\n" + wrapped
+    owned = blocks(text)
+    replacements = []
+    tasks = []
+    env = []
+    env_position = 0
+    for artifact, content in edits:
+        wrapped = ""
+        if content is not None:
+            wrapped = (
+                f"# kitflow:begin {artifact.id}\n{content.decode().rstrip()}\n"
+                f"# kitflow:end {artifact.id}\n"
+            )
+        span = owned.get(artifact.id)
+        if span:
+            validate_span(text, artifact, span)
+            replacements.append((span[0], span[1], wrapped))
+        elif wrapped and artifact.kind == "task":
+            tasks.append(wrapped)
+        elif wrapped:
+            if not env:
+                env_position = len(tasks)
+            env.append(wrapped)
+
+    if env:
+        # Each new entry goes directly below [env], ahead of previous insertions.
+        entries = "".join(reversed(env))
+        match = re.search(r"^\[env\][ \t]*(?:#.*)?(?:\r?\n|$)", structural_text(text), re.MULTILINE)
+        if match:
+            offset = match.end()
+            prefix = "" if text[offset - 1] == "\n" else "\n"
+            replacements.append((offset, offset, prefix + entries))
+        else:
+            if "env" in parse(text):
+                raise KitFlowError(
+                    tr("Use a plain [env] table before adding managed environment entries")
+                )
+            tasks.insert(env_position, "[env]\n" + entries)
+
+    parts = []
+    cursor = 0
+    for start, end, value in sorted(replacements):
+        parts.extend((text[cursor:start], value))
+        cursor = end
+    parts.append(text[cursor:])
+    result = "".join(parts)
+    if tasks:
+        result += ("\n" if result else "") + "\n".join(tasks)
+    return result
 
 
 def collision(data: dict, artifact: Artifact) -> bool:
     section = "tasks" if artifact.kind == "task" else "env"
-    return artifact.key in data.get(section, {})
+    return artifact.key in entry_table(data, section)
 
 
 def unmanaged_content(text: str, artifact: Artifact) -> bytes:

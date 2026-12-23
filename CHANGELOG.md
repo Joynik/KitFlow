@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### Fixed
+
+- Continue rolling back other files after a restore failure. When backups are enabled, retain
+  unrestored entries for a later undo.
+- Report invalid task and environment tables in mise.toml without a traceback.
+- Preserve blank lines after managed mise blocks and respect skipped and retained changes in
+  previews.
+
+### Changed
+
+- Apply consecutive mise task and environment changes in batches.
+
 ## 0.25.0 — 2026-12-16
 
 ### Changed

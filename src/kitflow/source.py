@@ -1,6 +1,5 @@
 """Download the example box; project operations read local files."""
 
-import fcntl
 import io
 import json
 import os
@@ -22,6 +21,7 @@ import certifi
 from kitflow.box_layout import layer_paths, validate_box_links
 from kitflow.catalog import CURRENT_SCHEMA, Catalog, KitFlowError, safe_path
 from kitflow.i18n import tr
+from kitflow.locking import directory_lock
 from kitflow.settings import box_path, prefs
 
 MAX_FILE_BYTES = 2 * 1024 * 1024
@@ -161,13 +161,15 @@ def extract_box(content: bytes, destination: Path):
 def seed_box(destination: Path):
     """Install the initial box without replacing any existing user directory."""
     destination.parent.mkdir(parents=True, exist_ok=True)
-    descriptor = os.open(destination.parent, os.O_RDONLY)
+    with directory_lock(
+        destination.parent, tr("Another KitFlow command is preparing the user box")
+    ):
+        _install_box(destination)
+
+
+def _install_box(destination: Path):
     staging = None
     try:
-        try:
-            fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError as error:
-            raise KitFlowError(tr("Another KitFlow command is preparing the user box")) from error
         if destination.exists() or destination.is_symlink():
             return
         staging = Path(tempfile.mkdtemp(prefix=".box-download-", dir=destination.parent))
@@ -190,7 +192,6 @@ def seed_box(destination: Path):
     finally:
         if staging is not None:
             shutil.rmtree(staging)
-        os.close(descriptor)
 
 
 def prepare_user_directories(destination: Path):

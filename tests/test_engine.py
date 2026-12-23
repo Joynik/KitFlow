@@ -345,3 +345,130 @@ def test_plan_parses_unchanged_mise_once(tmp_path, monkeypatch):
     monkeypatch.setattr(mise, "parse", count)
     assert not make_plan(tmp_path, artifacts).changes
     assert calls == [original]
+
+
+@pytest.mark.parametrize("rollback_fails", [False, True])
+def test_persistent_write_failure(tmp_path, monkeypatch, rollback_fails):
+    from kitflow import engine, history
+
+    monkeypatch.setitem(history.prefs, "backup.enabled", True)
+    artifacts = {}
+    for name in ("first", "middle", "last"):
+        (tmp_path / name).write_bytes(b"old")
+        artifacts[name] = Artifact(name, name, b"new")
+    result = make_plan(tmp_path, artifacts)
+    for change in result.changes:
+        change.decision = "apply"
+    write = engine.atomic_write
+
+    def fail(path, content, mode=None):
+        if path.name == "last" or (rollback_fails and path.name == "middle" and content == b"old"):
+            raise PermissionError(path.name)
+        write(path, content, mode)
+
+    monkeypatch.setattr(engine, "atomic_write", fail)
+    with pytest.raises(KitFlowError if rollback_fails else PermissionError, match="last") as error:
+        apply(result, {})
+    assert (tmp_path / "first").read_bytes() == (tmp_path / "last").read_bytes() == b"old"
+    assert not (tmp_path / "kitflow.toml").exists()
+    backups = history.entries(tmp_path)
+    if rollback_fails:
+        assert "middle" in str(error.value)
+        assert (tmp_path / "middle").read_bytes() == b"new"
+        assert history.read_snapshot(tmp_path, backups[0])[1]["middle"] == b"old"
+        monkeypatch.setattr(engine, "atomic_write", write)
+        history.restore(tmp_path, backups[0], backups[0].read_bytes())
+        assert (tmp_path / "middle").read_bytes() == b"old"
+        assert not history.entries(tmp_path)
+    else:
+        assert (tmp_path / "middle").read_bytes() == b"old"
+        assert not backups
+
+
+@pytest.mark.parametrize(
+    ("kind", "section", "marked"),
+    [("task", "tasks", True), ("task", "tasks", False), ("env", "env", False)],
+)
+def test_invalid_mise_section(tmp_path, kind, section, marked):
+    text = f"{section} = 42\n"
+    if marked:
+        text = f"# kitflow:begin task.build\n{text}# kitflow:end task.build\n"
+    path = tmp_path / "mise.toml"
+    path.write_text(text)
+    item = Artifact(f"{kind}.build", path.name, b'build = "x"\n', kind=kind, key="build")
+    with pytest.raises(KitFlowError, match=section):
+        make_plan(tmp_path, {item.id: item})
+    assert path.read_text() == text
+
+
+@pytest.mark.parametrize("newline", [b"\n", b"\r\n"])
+def test_mise_preserves_spacing_outside_markers(tmp_path, newline):
+    from kitflow.engine import preview_files
+
+    path = tmp_path / "mise.toml"
+    suffix = newline * 2 + b"# user" + newline
+    block = b'# kitflow:begin task.build\n[tasks.build]\nrun="old"\n# kitflow:end task.build\n'
+    path.write_bytes(block.replace(b"\n", newline) + suffix)
+    task = Artifact(
+        "task.build", path.name, b'[tasks.build]\nrun="new"\n', kind="task", key="build"
+    )
+    result = make_plan(tmp_path, {task.id: task})
+    result.changes[0].decision = "apply"
+    preview = preview_files(result)[path.name][1]
+    apply(result, {})
+    assert path.read_bytes() == preview
+    assert path.read_bytes().endswith(b"task.build\n" + suffix)
+
+
+def test_batch_preview_matches_selected_writes(tmp_path, monkeypatch):
+    from kitflow import engine, history
+
+    monkeypatch.setitem(history.prefs, "backup.enabled", True)
+    tasks = {
+        f"task.{key}": Artifact(
+            f"task.{key}", "mise.toml", f'[tasks.{key}]\nrun="old"\n'.encode(), kind="task", key=key
+        )
+        for key in ("a", "b", "c")
+    }
+    apply(make_plan(tmp_path, tasks), {})
+    for key in ("a", "b", "c", "d"):
+        tasks[f"task.{key}"] = Artifact(
+            f"task.{key}", "mise.toml", f'[tasks.{key}]\nrun="new"\n'.encode(), kind="task", key=key
+        )
+    result = make_plan(tmp_path, tasks)
+    for change in result.changes:
+        change.decision = {"b": "skip", "c": "keep"}.get(change.artifact.key, "apply")
+    preview = engine.preview_files(result)["mise.toml"][1]
+    apply(result, {})
+    assert (tmp_path / "mise.toml").read_bytes() == preview
+    assert isinstance(preview, bytes)
+    assert tomllib.loads(preview.decode())["tasks"] == {
+        name: {"run": value}
+        for name, value in zip("abcd", ("new", "old", "old", "new"), strict=True)
+    }
+
+
+def test_batch_mixed_entries_preserve_order_and_user_content(tmp_path):
+    from kitflow import mise
+
+    def task(key):
+        return Artifact(
+            f"task.{key}", "mise.toml", f'[tasks.{key}]\nrun="x"\n'.encode(), kind="task", key=key
+        )
+
+    def env(key):
+        return Artifact(f"env.{key}", "mise.toml", f'{key}="y"\n'.encode(), kind="env", key=key)
+
+    items = [task("a"), env("A"), task("b"), env("B")]
+    path = tmp_path / "mise.toml"
+    path.write_text("# user\n")
+    apply(make_plan(tmp_path, {item.id: item for item in items}), {})
+    text = path.read_text()
+    assert text.startswith("# user\n")
+    assert list(mise.blocks(text)) == ["task.a", "env.B", "env.A", "task.b"]
+    path.write_text(text.replace("[env]\n", '[env]\nCUSTOM="z"\n'))
+    items = [env("C"), task("b"), env("A")]
+    apply(make_plan(tmp_path, {item.id: item for item in items}), {})
+    text = path.read_text()
+    assert list(mise.blocks(text)) == ["env.C", "env.A", "task.b"]
+    assert tomllib.loads(text)["env"] == {"A": "y", "C": "y", "CUSTOM": "z"}

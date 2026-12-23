@@ -52,14 +52,15 @@ def preview(
             if artifact.kind == "defaults":
                 assert isinstance(artifact.content, bytes)
                 text = mise.add_defaults(text, artifact.content)
+        edits = []
         for artifact in artifacts.values():
             if artifact.kind == "env" or (kind == "file" and artifact.kind == "task"):
                 assert isinstance(artifact.content, bytes)
                 if kind == "file":
-                    text = mise.replace(text, artifact, artifact.content)
+                    edits.append((artifact, artifact.content))
                 else:
                     text = mise.add_defaults(text, b"[env]\n" + artifact.content)
-        return text.encode()
+        return mise.replace_many(text, edits).encode()
     if kind == "task":
         artifact = artifacts.get(f"task.{target}")
     else:
