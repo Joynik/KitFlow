@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.25.1 — 2026-12-23
+
 ### Fixed
 
 - Continue rolling back other files after a restore failure. When backups are enabled, retain
