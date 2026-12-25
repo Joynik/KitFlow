@@ -83,7 +83,12 @@ def resolve_file_directories(
                         value0=artifact.directory_var,
                     )
                 )
-            path = root / directory / Path(artifact.path).name
+            # Directory variables relocate the entire relative path. The Tauri manifest
+            # already includes its default package directory in the catalog.
+            relative = Path(artifact.path)
+            if identity == "tauri-rust-manifest":
+                relative = Path(relative.name)
+            path = root / directory / relative
             if not path.is_relative_to(root):
                 raise KitFlowError(
                     tr("{value0} must point inside the project", value0=artifact.directory_var)
@@ -245,6 +250,43 @@ def plan_file_change(
     )
 
 
+def desktop_directory(result: Plan, snapshot: bytes | None, desired: dict[str, Artifact]):
+    """Plan a directory switch before resolving any artifact against the new path."""
+    previous = set(result.document.get("selection", {}).get("components", []))
+    if ("tauri" in previous) == ("tauri" in result.selected) or "rust" not in result.selected:
+        return snapshot
+    state = result.document.get("state", {})
+    if ["vars", "rust_directory"] not in state.get("seeded_mise_keys", []):
+        return snapshot
+    old = "src-tauri" if "tauri" in previous else "."
+    current = mise.entry_table(mise.parse((snapshot or b"").decode()), "vars")
+    if current.get("rust_directory") != old:
+        return snapshot
+    identity = "defaults.rust-tauri" if "tauri" in result.selected else "defaults.rust"
+    target = desired.get(identity)
+    if not target or not isinstance(target.content, bytes):
+        return snapshot
+    directory = mise.parse(target.content.decode()).get("vars", {}).get("rust_directory")
+    if not isinstance(directory, str) or directory == old:
+        return snapshot
+    replacement = tomlkit.dumps({"vars": {"rust_directory": directory}}).encode()
+    if identity not in state.get("artifacts", {}):
+        missing = mise.missing_defaults((snapshot or b"").decode(), target.content)
+        replacement = mise.add_defaults(replacement.decode(), missing).encode()
+    before = tomlkit.dumps({"vars": {"rust_directory": old}}).encode()
+    result.changes.append(
+        Change(
+            target,
+            before,
+            replacement,
+            "reset-defaults",
+            reason=tr("Switch Rust directory from {old} to {new}", old=old, new=directory),
+            state_baseline=target.content,
+        )
+    )
+    return mise.reset_defaults((snapshot or b"").decode(), replacement).encode()
+
+
 def departing_environment(catalog, result, records):
     """Only switch an unchanged, seeded literal from a retiring settings rule."""
     previous = set(result.document.get("selection", {}).get("components", []))
@@ -272,6 +314,8 @@ def plan_defaults(result, artifact, target, record, reset, departing):
             content = mise.effective_defaults(result.desired.values())
             result.changes.append(Change(artifact, None, content, "reset-defaults"))
     elif target and not record:
+        if any(change.artifact is target for change in result.changes):
+            return
         assert isinstance(target.content, bytes)
         content = mise.missing_defaults(text, target.content)
         operation = "create" if content else "adopt"
@@ -323,6 +367,8 @@ def plan(
     if any(artifact.directory_var for artifact in desired.values()):
         snapshot = read_file(root / "mise.toml")
         result.snapshots["mise.toml"] = snapshot
+        if not reset:
+            snapshot = desktop_directory(result, snapshot, desired)
         desired = resolve_file_directories(root, desired, snapshot)
     result.desired = desired
     if reset and any(artifact.template is not None for artifact in desired.values()):
@@ -353,6 +399,15 @@ def plan(
             not reset or artifact.kind in {"task", "env"}
         ):
             continue
+        if identity in {"gpui-starter", "gpui-component-starter"}:
+            # A starter is never an update or reset target, even after manual deletion.
+            if reset or result.snapshots[CONFIG] is not None or not artifact.directory_var:
+                continue
+            starter = safe_path(root, artifact.path, allow_link=True)
+            package = starter.parent.parent / "Cargo.toml"
+            if starter.parent.exists() or os.path.lexists(package):
+                continue
+            result.snapshots[package.relative_to(root).as_posix()] = None
         if artifact.is_dotenv:
             path = safe_path(root, artifact.path, allow_link=True)
             if (
@@ -584,7 +639,10 @@ def project_state(result: Plan, source: dict, seeded_keys):
         artifact = change.artifact
         if change.decision == "skip":
             continue
-        if change.operation == "cleanup-settings":
+        if change.operation == "cleanup-settings" or artifact.id in {
+            "gpui-starter",
+            "gpui-component-starter",
+        }:
             continue
         if change.decision == "keep" or change.operation == "detach":
             excluded.add(artifact.exclusion_key)

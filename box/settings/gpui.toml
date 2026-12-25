@@ -1,0 +1,12 @@
+[vars]
+# Empty name uses the Cargo binary name. Icons are relative to the Rust package.
+gpui_app_name = ""
+gpui_bundle_id = ""
+gpui_app_version = "0.1.0"
+gpui_icon = ""
+
+[env]
+GPUI_APP_NAME = "{{ env.GPUI_APP_NAME | default(value=vars.gpui_app_name) }}"
+GPUI_BUNDLE_ID = "{{ env.GPUI_BUNDLE_ID | default(value=vars.gpui_bundle_id) }}"
+GPUI_APP_VERSION = "{{ env.GPUI_APP_VERSION | default(value=vars.gpui_app_version) }}"
+GPUI_ICON = "{{ env.GPUI_ICON | default(value=vars.gpui_icon) }}"

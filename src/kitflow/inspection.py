@@ -161,6 +161,12 @@ def project_tools(root, components, variables, issues):
             check_path(root, key)
 
     for component in components:
+        if component == "gpui":
+            yield "rustc"
+            if sys.platform == "darwin":
+                yield from ("xcodebuild", "xcrun", "plutil", "codesign")
+            elif sys.platform.startswith(("linux", "freebsd")):
+                yield "pkg-config"
         if component == "sqlite" and variables.get("sqlite_mode") == "remote":
             continue
         if (

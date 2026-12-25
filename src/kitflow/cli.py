@@ -601,6 +601,13 @@ def run_project(args: argparse.Namespace) -> int:
     return 0
 
 
+def desktop_cleanup(catalog, selected):
+    """Only offer tools that no other selected component requires."""
+    candidates = {"bun", "javascript"}.intersection(selected)
+    needed = catalog.resolve(sorted(set(selected) - candidates))
+    return candidates.difference(needed)
+
+
 def configure_project(
     args: argparse.Namespace,
     root: Path,
@@ -649,7 +656,23 @@ def configure_project(
         chosen = wizard.run()
         if chosen is None:
             return None
+        switching = "tauri" in selected and "gpui" in chosen.components
         selected, excluded = chosen.components, chosen.excluded
+        if switching and (unused := desktop_cleanup(catalog, selected)):
+            names = ", ".join(catalog.components[key].label for key in sorted(unused))
+            answer = choose_action(
+                MenuText(
+                    lambda: tr(
+                        "Other components do not require {names}. Keep these tools?", names=names
+                    )
+                ),
+                [("keep", "Keep"), ("remove", "Deselect tools"), ("cancel", "Cancel")],
+                "keep",
+            )
+            if answer not in ("keep", "remove"):
+                return None
+            if answer == "remove":
+                selected = [key for key in selected if key not in unused]
     selection["excluded"] = excluded
     return plan(
         root,

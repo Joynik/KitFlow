@@ -1,0 +1,2 @@
+[dependencies]
+gpui_platform = { features = ["test-support"] }

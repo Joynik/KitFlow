@@ -25,6 +25,49 @@ def add_missing(target, source):
             add_missing(target[key], value)
 
 
+def add_cargo_dependencies(document, incoming):
+    """Keep dependency sources intact. Cargo workspace roots are not packages."""
+    if "workspace" in document and "package" not in document:
+        raise KitFlowError(
+            tr(
+                "Set vars.rust_directory to a package in the Cargo workspace before adding dependencies"
+            )
+        )
+    dependencies = document.setdefault("dependencies", tomlkit.table())
+    if not isinstance(dependencies, MutableMapping) or not isinstance(incoming, dict):
+        raise ValueError(tr("Cargo dependencies must be a table"))
+    for name, spec in incoming.items():
+        if name not in dependencies:
+            name = next(
+                (
+                    key
+                    for key, entry in dependencies.items()
+                    if isinstance(entry, dict) and entry.get("package") == name
+                ),
+                name,
+            )
+        if name not in dependencies:
+            dependencies[name] = spec
+            continue
+        # User versions, path/git sources and workspace inheritance take priority.
+        required = spec.get("features") if isinstance(spec, dict) else None
+        if not required:
+            continue
+        entry = dependencies[name]
+        if isinstance(entry, str):
+            table = tomlkit.inline_table()
+            table["version"] = str(entry)
+            dependencies[name] = entry = table
+        if not isinstance(entry, MutableMapping) or not isinstance(required, list):
+            raise ValueError(tr("Invalid Cargo dependency: {name}", name=name))
+        features = entry.setdefault("features", tomlkit.array())
+        if not isinstance(features, list):
+            raise ValueError(tr("Invalid Cargo dependency: {name}", name=name))
+        for feature in required:
+            if feature not in features:
+                features.append(feature)
+
+
 def render_manifest(path: str, original: bytes, additions: tuple[bytes, ...]) -> bytes:
     json_format = PurePosixPath(path).suffix == ".json"
     try:
@@ -47,6 +90,8 @@ def render_manifest(path: str, original: bytes, additions: tuple[bytes, ...]) ->
                 ):
                     raise ValueError(tr("devDependencies must be an object"))
             else:
+                if PurePosixPath(path).name == "Cargo.toml" and "dependencies" in data:
+                    add_cargo_dependencies(document, data.pop("dependencies"))
                 requirements = data.pop("dependency-groups", {}).get("dev", [])
                 if requirements:
                     add_dev_requirements(document, requirements)

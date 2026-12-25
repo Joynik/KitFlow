@@ -357,8 +357,47 @@ label = "Tauri"
 category = "Desktop frameworks"
 description = "Desktop application shell; use Bun for development and application builds."
 requires = ["rust", "bun"]
-conflicts = []
+conflicts = ["gpui"]
 when = ["rust"]
+
+[[components]]
+id = "gpui"
+label = "GPUI"
+category = "Desktop frameworks"
+description = "Native desktop UI in Rust. Configure Cargo and desktop tasks without changing source code."
+requires = ["rust"]
+conflicts = ["tauri"]
+when = ["rust"]
+
+# Components: GPUI options
+
+[[components]]
+id = "gpui-component"
+label = "GPUI Component"
+category = "GPUI options"
+description = "Add the GPUI Component library of styled controls."
+requires = ["gpui"]
+
+[[components]]
+id = "gpui-inspector"
+label = "Inspector"
+category = "GPUI options"
+description = "Enable the GPUI element inspector feature."
+requires = ["gpui"]
+
+[[components]]
+id = "gpui-test-support"
+label = "Test support"
+category = "GPUI options"
+description = "Enable GPUI testing APIs. Select the Cargo test runner separately."
+requires = ["gpui"]
+
+[[components]]
+id = "gpui-starter"
+label = "Starter window"
+category = "GPUI options"
+description = "Create src/main.rs only in a new project without a Cargo manifest or source directory."
+requires = ["gpui"]
 
 # Components: application servers — Python
 
@@ -733,8 +772,29 @@ mode = "once"
 directory_var = "rust_directory"
 when_not = ["tauri"]
 additions = [
+  { template = "templates/manifests/gpui.toml", when = ["gpui"] },
+  { template = "templates/manifests/gpui-component.toml", when = ["gpui-component"] },
+  { template = "templates/manifests/gpui-inspector.toml", when = ["gpui-inspector"] },
+  { template = "templates/manifests/gpui-test-support.toml", when = ["gpui-test-support"] },
   { template = "templates/manifests/cargo-machete.toml", when = ["cargo-machete"] },
 ]
+
+[[files]]
+id = "gpui-starter"
+path = "src/main.rs"
+template = "templates/gpui/main.rs"
+when = ["gpui-starter"]
+when_not = ["gpui-component"]
+mode = "once"
+directory_var = "rust_directory"
+
+[[files]]
+id = "gpui-component-starter"
+path = "src/main.rs"
+template = "templates/gpui/component.rs"
+when = ["gpui-starter", "gpui-component"]
+mode = "once"
+directory_var = "rust_directory"
 
 [[files]]
 id = "tauri-rust-manifest"
@@ -1477,6 +1537,33 @@ when = ["tauri", "bun"]
 directory_env = "PROJECT_JAVASCRIPT_DIRECTORY"
 description = "Build the Tauri application"
 
+[[tasks]]
+id = "gpui-build"
+name = "app:build"
+template = "tasks/gpui-build.sh"
+preamble = "tasks/gpui-cargo.sh"
+when = ["gpui"]
+when_not = ["tauri"]
+directory_env = "PROJECT_RUST_DIRECTORY"
+description = "Build the GPUI application"
+
+[[tasks]]
+id = "gpui-bundle"
+name = "app:bundle"
+template = "tasks/gpui-bundle-macos.sh"
+preamble = "tasks/gpui-cargo.sh"
+when = ["gpui"]
+directory_env = "PROJECT_RUST_DIRECTORY"
+description = "Build a local macOS application bundle"
+
+[[tasks]]
+id = "gpui-doctor"
+name = "app:doctor"
+template = "tasks/gpui-doctor.sh"
+when = ["gpui"]
+directory_env = "PROJECT_RUST_DIRECTORY"
+description = "Check the GPUI toolchain and Cargo manifest"
+
 # Tasks: Python application checks
 
 [[tasks]]
@@ -1637,6 +1724,15 @@ name = "start"
 template = "tasks/tauri-start.sh"
 when = ["tauri", "bun"]
 directory_env = "PROJECT_JAVASCRIPT_DIRECTORY"
+description = "Start"
+
+[[tasks]]
+id = "gpui-start"
+name = "start"
+template = "tasks/rust-run.sh"
+when = ["gpui"]
+when_not = ["tauri"]
+directory_env = "PROJECT_RUST_DIRECTORY"
 description = "Start"
 
 # Tasks: migrations and database utilities
@@ -2055,7 +2151,13 @@ when_any = ["nextjs", "nuxt", "sveltekit", "astro"]
 id = "rust-runtime"
 example_section = "Rust"
 template = "settings/rust-runtime.toml"
-when_any = ["axum", "actix-web"]
+when_any = ["axum", "actix-web", "gpui"]
+
+[[defaults]]
+id = "gpui"
+example_section = "GPUI"
+template = "settings/gpui.toml"
+when = ["gpui"]
 
 [[defaults]]
 id = "sqlite"
@@ -2109,6 +2211,13 @@ label = "Frameworks and Platform"
 categories = ["Frameworks", "Desktop frameworks", "Desktop platforms"]
 description = "Choose frameworks and platforms. Dependencies are added automatically; conflicting alternatives are replaced."
 order = 20
+
+[[steps]]
+id = "gpui-options"
+label = "GPUI options"
+categories = ["GPUI options"]
+when = ["gpui"]
+order = 25
 
 [[steps]]
 id = "servers"
