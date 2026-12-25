@@ -264,6 +264,41 @@ Django and FastAPI applications must read their framework environment examples e
 Flask, use `app.config.from_prefixed_env()` or an equivalent loader. Uncomment examples you intend
 to use.
 
+### Rust desktop applications
+
+Select **Rust**, then **GPUI** or **Tauri**. To switch an existing project, choose **Change setup**.
+KitFlow changes settings and tasks. It leaves application sources in place. It changes the Rust
+directory between `.` and `src-tauri` only when it previously set that value and it is unchanged.
+Review the proposed path before applying. When leaving Tauri, the wizard offers to deselect Bun and
+JavaScript if nothing else requires them. The default keeps them. Manifest additions remain.
+
+**GPUI** adds `gpui` and `gpui_platform` to the Rust package. Set `[vars].rust_directory` in
+`mise.toml` to a package directory for a virtual Cargo workspace. Set `rust_binary` when the package
+has multiple executables. Check any existing dependency versions for compatibility. GPUI Component
+adds the styled controls library. Inspector and Test support enable the corresponding platform
+features. Select the Cargo test runner separately.
+
+For an empty directory, try the commands below. The CLI replaces the complete selection.
+**Starter window** is optional. It creates `src/main.rs` once, only if the project has no
+`kitflow.toml`, Rust package manifest or source directory. It never rewrites a previous entry point.
+
+```bash
+kitflow init -c gpui-component,gpui-starter,rust-tests --dry-run
+kitflow init -c gpui-component,gpui-starter,rust-tests -y
+mise run app:doctor
+mise run start
+mise run app:build
+mise run app:bundle
+```
+
+Use [GPUI's platform instructions](https://gpui.rs/docs/installation/) for prerequisites.
+`kitflow doctor` checks paths. `app:doctor` runs tool checks. On macOS install the Metal Toolchain
+under Xcode Settings → Components. `app:build` creates a release binary. The last command is
+macOS-only. It stages and signs a local `.app` beside the executable using an ad hoc signature. It
+does not notarize or publish. Configure `gpui_app_name`, `gpui_bundle_id`, `gpui_app_version` and
+`gpui_icon` (an optional `.icns` path relative to the Rust package) in `[vars]`. Rebuilding replaces
+a KitFlow-generated bundle for the same binary. Keep custom resources outside the bundle.
+
 ### Databases and Docker
 
 Use `db:backup FILE` and `db:restore FILE` for SQLite or PostgreSQL. Defaults are

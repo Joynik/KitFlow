@@ -49,6 +49,19 @@ From this checkout, test unpublished templates with
 `uv run kitflow init --project /path/to/project --box ./box`. See
 [the user instructions](src/kitflow/INSTRUCTION.md) and [the box format](docs/CATALOG.md).
 
+## Rust desktop applications
+
+Select Rust and choose Tauri or GPUI. To try a GPUI Component window in an empty directory:
+
+```bash
+kitflow init -c gpui-component,gpui-starter -y
+mise run app:doctor
+mise run start
+```
+
+For an existing project, use **Change setup** to keep unrelated selections. See
+[desktop settings and macOS bundles](src/kitflow/INSTRUCTION.md#rust-desktop-applications).
+
 ## Develop and build
 
 ```bash

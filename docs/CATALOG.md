@@ -123,9 +123,14 @@ JSON development dependencies go in `devDependencies`. TOML development requirem
 `dependency-groups.dev` by normalized package name. Deselecting a component leaves the manifest
 entries in place.
 
+For Cargo manifests, additions preserve existing dependency versions, sources and aliases. Missing
+features are appended. When the root declares only a workspace, point `vars.rust_directory` at a
+package that can own the dependencies.
+
 `directory_var` can place a creation-only file in the directory named by a literal `[vars]` value in
 `mise.toml`. The directory must be inside the project. Without that value, the catalog path applies.
-Changing directories leaves the old file in place.
+Nested paths remain relative to that directory. The standard Tauri manifest replaces its default
+package directory with the configured one. Changing directories leaves the old file in place.
 
 Use `alternatives` to skip creating a default file when a listed sibling file already exists. Use
 `file.json#key` to match an existing top-level JSON setting.
