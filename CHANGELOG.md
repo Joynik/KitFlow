@@ -2,6 +2,30 @@
 
 ## Unreleased
 
+## 0.26.0 — 2026-12-25
+
+### Added
+
+- Preview project changes with `--dry-run`. Export status, diff and check results with `--json`.
+- Trace file and task sources with `why`, inspect the local environment with `doctor` and reuse
+  component selections with `profile`.
+- Preview a standard Box refresh or restore the previous local standard layer.
+
+### Changed
+
+- Speed up large directory templates and avoid rewriting unchanged project state.
+- Compute manual edits on demand and speed up comparisons of large repetitive files.
+- Keep file contents beside history manifests. Verify them on restore and read older inline backups.
+
+### Fixed
+
+- Stop SQLite preparation and restore on outstanding journals or incomplete transactions.
+- Protect nested `.env` files and prevent settings from changing TOML tables after task removal.
+- Check manual JSON and TOML edits, composed templates, migration support and Box links.
+- Respect defaults in priority order and update unchanged, seeded test database settings on
+  switches.
+- Handle missing selection lists and detect alternative files created during review.
+
 ## 0.25.1 — 2026-12-23
 
 ### Fixed
