@@ -32,9 +32,18 @@ uv tool install .
 ```bash
 kitflow
 kitflow init
+kitflow update --dry-run
+kitflow why task.lint
+kitflow doctor
 kitflow update
 kitflow -i
 ```
+
+Use `status --json`, `diff --json` and `check --json` in scripts. Save a selection with
+`kitflow profile save backend`. Preview it in another project with
+`kitflow profile apply backend --dry-run`. See
+[previews, profiles and diagnostics](src/kitflow/INSTRUCTION.md#previews-profiles-and-diagnostics)
+for exit codes and Box rollback.
 
 From this checkout, test unpublished templates with
 `uv run kitflow init --project /path/to/project --box ./box`. See

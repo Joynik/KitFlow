@@ -1,7 +1,6 @@
 """KitFlow command line entry point."""
 
 import argparse
-import difflib
 import sys
 from pathlib import Path
 
@@ -11,145 +10,25 @@ from rich.syntax import Syntax
 from rich.table import Table
 from rich.text import Text
 
-from kitflow import menus
+from kitflow import inspection, menus, profiles
+from kitflow.arguments import parser
 from kitflow.box_layout import validate_box_links
-from kitflow.box_migrations import BASELINE, plan_migrations, require_supported_migration
-from kitflow.box_update import refresh_box
+from kitflow.box_migrations import (
+    BASELINE,
+    plan_migrations,
+    require_project_version,
+    require_supported_migration,
+)
+from kitflow.box_update import describe_changes, refresh_box
 from kitflow.catalog import Catalog, KitFlowError
 from kitflow.check import configuration_issues
 from kitflow.engine import CONFIG, Plan, apply, atomic_write, parse_config, plan, read_file
 from kitflow.i18n import MenuText, tr
+from kitflow.inspection import diff_text
 from kitflow.settings import box_path, config_directory, load_settings, prefs
 from kitflow.source import load_box, read_instructions, settings_only
 
 console = Console(highlight=False)
-
-
-class LocalParser(argparse.ArgumentParser):
-    def format_usage(self):
-        return super().format_usage().replace("usage: ", tr("usage: "), 1)
-
-    def format_help(self):
-        text = super().format_help().replace("usage: ", tr("usage: "), 1)
-        for title in ("positional arguments", "options"):
-            text = text.replace("\n" + title + ":", "\n" + tr(title) + ":")
-        return text
-
-    def error(self, message):
-        if prefs["interface.language"] == "en":
-            super().error(message)
-        for part in (
-            "argument command",
-            "ambiguous option",
-            "could match",
-            "ignored explicit argument",
-            "argument ",
-            "invalid choice",
-            "choose from",
-            "unrecognized arguments",
-            "expected one argument",
-        ):
-            message = message.replace(part, tr(part), 1)
-        self.print_usage(sys.stderr)
-        self.exit(2, f"{self.prog}: {tr('Error')}: {message}\n")
-
-
-def parser() -> argparse.ArgumentParser:
-    result = LocalParser(description=tr("KitFlow — project standards over mise"), add_help=False)
-    result.add_argument("--help", "-h", action="help", help=tr("show this help message and exit"))
-    result.add_argument(
-        "--version",
-        "-v",
-        action="version",
-        help=tr("show program's version number and exit"),
-        version="KitFlow 0.25.1",
-    )
-    result.add_argument(
-        "--instruction",
-        "-i",
-        action="store_true",
-        help=tr("Read the usage guide in the terminal (works offline)"),
-    )
-    result.add_argument(
-        "command",
-        nargs="?",
-        choices=[
-            "init",
-            "update",
-            "status",
-            "diff",
-            "config",
-            "check",
-            "refresh",
-            "show",
-            "settings",
-            "history",
-            "undo",
-        ],
-        help=tr("Action to perform; omit to prepare your local box"),
-    )
-    result.add_argument("show_kind", nargs="?", metavar="KIND", help=argparse.SUPPRESS)
-    result.add_argument("show_target", nargs="?", metavar="TARGET", help=argparse.SUPPRESS)
-    result.epilog = (
-        tr("Commands")
-        + ":\n"
-        + "\n".join(
-            [
-                "  settings " + tr("Configure language, appearance and backups"),
-                "  history " + tr("List project backups"),
-                "  undo    " + tr("Review and restore the latest backup"),
-                "  init    " + tr("Choose or change project components and apply the plan"),
-                "  update  "
-                + tr(
-                    "Update project files, review individual changes, or change the project setup"
-                ),
-                "  status  " + tr("List pending changes without applying them"),
-                "  diff    " + tr("Show proposed file differences without applying them"),
-                "  config  " + tr("Show the local box location without creating it"),
-                "  check   " + tr("Validate the box and connected project without changing files"),
-                "  refresh " + tr("Download and replace only the standard box in standard/"),
-                "  show    "
-                + tr("Print generated content: show task NAME, show file PATH, show defaults"),
-                "          "
-                + tr("List available names with show tasks, show files or show components"),
-            ]
-        )
-    )
-    result.epilog += "\n\n" + tr(
-        "Without a command, open the menu in a terminal or prepare the local Box."
-    )
-    result.formatter_class = argparse.RawDescriptionHelpFormatter
-    result.add_argument(
-        "--project",
-        "-p",
-        type=Path,
-        default=Path.cwd(),
-        help=tr("Target project directory (default: current directory)"),
-    )
-    result.add_argument(
-        "--box", "-b", type=Path, help=tr("Use another box directory for this command only")
-    )
-    result.add_argument("--catalog", dest="box", type=Path, help=argparse.SUPPRESS)
-    result.add_argument(
-        "--components",
-        "-c",
-        metavar="IDS",
-        help=tr("Complete component selection for init or show, e.g. python,ruff"),
-    )
-    result.add_argument(
-        "--manage",
-        "-m",
-        action="append",
-        default=[],
-        metavar="ID",
-        help=tr(
-            "Let KitFlow manage an excluded file or block again; repeat for multiple IDs (init only)"
-        ),
-    )
-    result.add_argument(
-        "--yes", "-y", action="store_true", help=tr("Confirm plan; never overwrite conflicts")
-    )
-    return result
 
 
 def choose_action(title: str, options: list[tuple[str, str]], default: str) -> str | None:
@@ -161,26 +40,8 @@ def choose_action(title: str, options: list[tuple[str, str]], default: str) -> s
     return ActionMenu(title, options, default).run()
 
 
-def diff_text(content: bytes | str | None) -> str:
-    if isinstance(content, str):
-        return f"{tr('symlink')} -> {content}\n"
-    return (content or b"").decode(errors="replace")
-
-
 def show_diff(change):
-    if change.artifact.kind == "block" or change.artifact.path == ".env":
-        return
-
-    before = diff_text(change.before).splitlines(keepends=True)
-    after = diff_text(change.after).splitlines(keepends=True)
-    difference = "".join(
-        difflib.unified_diff(
-            before,
-            after,
-            fromfile=f"current/{change.artifact.path}",
-            tofile=f"catalog/{change.artifact.path}",
-        )
-    )
+    difference = inspection.difference(change)
     if difference:
         console.print(Syntax(difference, "diff", word_wrap=True))
 
@@ -218,7 +79,12 @@ def record_refresh(root: Path, version: bytes) -> None:
 
 
 def load_for_command(args: argparse.Namespace) -> tuple[Catalog, dict]:
-    check_links = args.command == "update"
+    check_links = args.command in {"update", "init"}
+    if args.dry_run or args.command in {"why", "status", "diff"}:
+        location = args.box or box_path()
+        if not location.is_dir():
+            raise KitFlowError(tr("Local Box not found; run kitflow first or pass --box"))
+        return load_box(location, check_links=check_links)
     if args.box or args.command not in (None, "init", "update") or hasattr(args, "menu_action"):
         return load_box(args.box, check_links=check_links)
     version = brew_version()
@@ -373,7 +239,128 @@ def interactive_menu(args: argparse.Namespace) -> int:
             Report(tr("Error"), str(error)).run()
 
 
+def inspect_configuration(args):
+    if args.components is not None or args.manage or args.yes or args.instruction:
+        raise KitFlowError(tr("check accepts --box and --project, without project actions"))
+    box = args.box.resolve() if args.box else box_path()
+    root = args.project.resolve()
+    if not args.json:
+        console.print(f"{tr('Checking box')}: {box}", markup=False)
+        connected = (root / CONFIG).exists() or (root / CONFIG).is_symlink()
+        console.print(
+            f"{tr('Checking project')}: {root}"
+            if connected
+            else tr("Project has no kitflow.toml; project checks skipped."),
+            markup=False,
+        )
+    issues = (
+        inspection.doctor(box, root, console)
+        if args.command == "doctor"
+        else configuration_issues(box, root)
+    )
+    if args.json:
+        inspection.emit(
+            {
+                "box": str(box),
+                "project": str(root),
+                "issues": [{"path": str(path), "message": message} for path, message in issues],
+            }
+        )
+    else:
+        for path, message in issues:
+            console.print(f"{path}: {message}", style="red", markup=False)
+        if issues:
+            console.print(tr("Check failed: {count} issue(s).", count=len(issues)), style="red")
+        else:
+            console.print(tr("Configuration checks passed."), style="green")
+    return 2 if issues else 0
+
+
+def profile_command(args):
+    action, name = args.show_kind, args.show_target
+    if (
+        args.instruction
+        or args.components is not None
+        or args.manage
+        or (action != "apply" and (args.box or args.dry_run))
+    ):
+        raise KitFlowError(tr("Unexpected command options"))
+    if action == "list" and not name and not args.yes:
+        for profile in profiles.names():
+            console.print(profile, markup=False)
+        return 0
+    if action == "save" and name:
+        path = profiles.save(args.project.resolve(), name, args.yes)
+        console.print(str(path), markup=False)
+        return 0
+    if action == "apply" and name:
+        profile = profiles.load(name)
+        child = argparse.Namespace(**vars(args))
+        child.command = "init"
+        child.components = ",".join(profile["components"])
+        child.profile_excluded = profile.get("excluded", [])
+        return run_project(child)
+    raise KitFlowError(tr("Use profile list, profile save NAME or profile apply NAME"))
+
+
+def refresh_command(args):
+    if args.instruction or args.components is not None or args.manage:
+        raise KitFlowError(tr("refresh does not accept project actions"))
+    destination = args.box.absolute() if args.box else box_path()
+
+    def review(before, after):
+        if not args.dry_run:
+            return True
+        for line in describe_changes(destination, before, after):
+            console.print(line, markup=False)
+        return False
+
+    count = (
+        refresh_box(destination, review, rollback=True)
+        if args.rollback
+        else refresh_box(destination, review)
+    )
+    if args.dry_run:
+        console.print(tr("Preview only. No changes applied."))
+        return 0
+    catalog = Catalog(destination)
+    if not args.box and (version := brew_version()):
+        record_refresh(destination, version)
+    console.print(f"{tr('Standard Box version')}: {catalog.version}")
+    console.print(
+        tr(
+            "Standard box files changed: {count}. User overrides and projects were preserved.",
+            count=count,
+        )
+    )
+    return 0
+
+
 def run(args: argparse.Namespace) -> int:
+    if (
+        args.json
+        and args.command not in {"status", "diff", "check"}
+        or args.rollback
+        and args.command != "refresh"
+        or args.dry_run
+        and args.command not in {"init", "update", "refresh", "profile"}
+        or args.instruction
+        and (args.dry_run or args.json or args.rollback)
+    ):
+        raise KitFlowError(tr("Unexpected command options"))
+    if args.command == "profile":
+        return profile_command(args)
+    if args.command == "why":
+        if (
+            not args.show_kind
+            or args.show_target
+            or args.components is not None
+            or args.manage
+            or args.instruction
+            or args.yes
+        ):
+            raise KitFlowError(tr("Use why PATH or why task.NAME"))
+        return run_project(args)
     if args.command == "show":
         from kitflow.preview import preview
 
@@ -385,7 +372,7 @@ def run(args: argparse.Namespace) -> int:
         sys.stdout.buffer.write(content)
         return 0
     if args.show_kind is not None:
-        raise KitFlowError(tr("Extra arguments are only supported by show"))
+        raise KitFlowError(tr("Unexpected command options"))
     if args.command in ("settings", "history", "undo"):
         if args.instruction or args.components is not None or args.manage or args.yes or args.box:
             raise KitFlowError(tr("Unexpected command options"))
@@ -404,48 +391,14 @@ def run(args: argparse.Namespace) -> int:
             sys.stdin.isatty(),
         )
     if args.command == "refresh":
-        if args.instruction or args.components is not None or args.manage:
-            raise KitFlowError(tr("refresh does not accept project actions"))
-        destination = args.box.absolute() if args.box else box_path()
-
-        count = refresh_box(destination, lambda *_: True)
-        catalog = Catalog(destination)
-        if not args.box and (version := brew_version()):
-            record_refresh(destination, version)
-        console.print(f"{tr('Standard Box version')}: {catalog.version}")
-        console.print(
-            tr(
-                "Standard box files changed: {count}. User overrides and projects were preserved.",
-                count=count,
-            )
-        )
-        return 0
+        return refresh_command(args)
     if args.instruction:
         if args.command or args.components is not None or args.manage or args.yes:
             raise KitFlowError(tr("Use --instruction without a command or project actions"))
         console.print(Markdown(read_instructions(args.box)))
         return 0
-    if args.command == "check":
-        if args.components is not None or args.manage or args.yes:
-            raise KitFlowError(tr("check accepts --box and --project, without project actions"))
-        box = args.box.resolve() if args.box else box_path()
-        root = args.project.resolve()
-        console.print(f"{tr('Checking box')}: {box}", markup=False)
-        connected = (root / CONFIG).exists() or (root / CONFIG).is_symlink()
-        console.print(
-            f"{tr('Checking project')}: {root}"
-            if connected
-            else tr("Project has no kitflow.toml; project checks skipped."),
-            markup=False,
-        )
-        issues = configuration_issues(box, root)
-        for path, message in issues:
-            console.print(f"{path}: {message}", style="red", markup=False)
-        if issues:
-            console.print(tr("Check failed: {count} issue(s).", count=len(issues)), style="red")
-            return 2
-        console.print(tr("Configuration checks passed."), style="green")
-        return 0
+    if args.command in ("check", "doctor"):
+        return inspect_configuration(args)
     if args.command == "config":
         if args.box or args.components is not None or args.manage or args.yes:
             raise KitFlowError(
@@ -496,6 +449,35 @@ def project_inputs(args: argparse.Namespace) -> tuple[Path, bytes | None]:
     return root, config_snapshot
 
 
+def review_migration(args, migration, previous, source) -> int | None:
+    """Return an exit code when preview or cancellation stops the project command."""
+    target = migration.document["migrated_box_version"]
+    console.print(f"{tr('Box migration')}: {previous} → {target}")
+    if args.dry_run:
+        show_plan(migration)
+        console.print(tr("Preview stops before the required migration"))
+        return 1
+    console.print(tr("Requires confirmation. The migration remains applied if you exit later."))
+    if migration.changes:
+        show_plan(migration)
+    if not args.yes:
+        if not sys.stdin.isatty():
+            raise KitFlowError(tr("Use --yes to confirm a non-interactive Box migration"))
+        if (
+            choose_action(
+                "Apply Box migration?",
+                [("apply", "Apply migration"), ("cancel", "Cancel")],
+                "cancel",
+            )
+            != "apply"
+        ):
+            console.print(tr("Cancelled. No files were changed."))
+            return 0
+    validate_box_links(args.box or box_path())
+    apply(migration, source)
+    return None
+
+
 def run_project(args: argparse.Namespace) -> int:
     root, config_snapshot = project_inputs(args)
     exists = config_snapshot is not None
@@ -503,6 +485,7 @@ def run_project(args: argparse.Namespace) -> int:
     if (
         command == "update"
         and not args.yes
+        and not args.dry_run
         and sys.stdin.isatty()
         and sys.stdout.isatty()
         and not hasattr(args, "menu_action")
@@ -510,48 +493,28 @@ def run_project(args: argparse.Namespace) -> int:
         return interactive_menu(args)
     document = parse_config(root, config_snapshot)
     catalog, source = load_for_command(args)
-    if command in {"init", "update"}:
-        require_supported_migration(catalog.required_migration)
+    require_supported_migration(catalog.required_migration)
     applied_version = document.get("box_version", 0)
     cancelled = tr("Cancelled. No files were changed.")
+    require_project_version(catalog.version, applied_version)
     if command in {"init", "update"} and exists:
-        if catalog.version and catalog.version < applied_version:
-            raise KitFlowError(
-                tr("Project uses Box {value1}; refresh the local Box first", value1=applied_version)
-            )
         previous = document.get("migrated_box_version", 0)
         migration = plan_migrations(root, document, config_snapshot, catalog.required_migration)
         if migration is not None:
-            target = migration.document["migrated_box_version"]
-            console.print(f"{tr('Box migration')}: {previous} → {target}")
-            console.print(
-                tr("Requires confirmation. The migration remains applied if you exit later.")
-            )
-            if migration.changes:
-                show_plan(migration)
-            if not args.yes:
-                if not sys.stdin.isatty():
-                    raise KitFlowError(tr("Use --yes to confirm a non-interactive Box migration"))
-                if (
-                    choose_action(
-                        "Apply Box migration?",
-                        [("apply", "Apply migration"), ("cancel", "Cancel")],
-                        "cancel",
-                    )
-                    != "apply"
-                ):
-                    console.print(tr("Cancelled. No files were changed."))
-                    return 0
-            validate_box_links(args.box or box_path())
-            apply(migration, source)
+            if (status := review_migration(args, migration, previous, source)) is not None:
+                return status
             config_snapshot = read_file(root / CONFIG)
             document = parse_config(root, config_snapshot)
             console.print(tr("Box migration applied."))
             cancelled = tr("Cancelled. The Box migration remains applied.")
-    if command == "update" and catalog.version > applied_version:
+    if (
+        command in {"update", "diff", "status"}
+        and not args.json
+        and catalog.version > applied_version
+    ):
         console.print(f"{tr('Project Box')}: {applied_version} → {catalog.version}")
     action = "files"
-    if command == "update" and not args.yes and sys.stdin.isatty():
+    if command == "update" and not args.yes and not args.dry_run and sys.stdin.isatty():
         action = getattr(args, "menu_action", None)
         if action is None or action == "ownership":
             preview_plan = plan(
@@ -596,15 +559,28 @@ def run_project(args: argparse.Namespace) -> int:
         return 0
     if catalog.version and command in {"init", "update"}:
         result.box_version = catalog.version
+    if command == "why":
+        inspection.explain(catalog, result, args.show_kind, console)
+        return 0
+    pending = bool(result.changes or catalog.version > applied_version)
+    if args.json:
+        inspection.report_plan(result, catalog, command == "diff")
+        return int(pending)
     console.print(f"{tr('Project')}: {root}", markup=False)
     console.print(f"Box: {catalog.root}", markup=False)
     show_plan(result)
+    if args.dry_run:
+        from kitflow.engine import preview_files
+
+        preview_files(result)
+        console.print(tr("Preview only. No changes applied."))
+        return int(any(c.conflict for c in result.changes))
     if command == "diff":
         for change in result.changes:
             show_diff(change)
-        return 1 if result.changes else 0
+        return int(pending)
     if command == "status":
-        return 1 if result.changes else 0
+        return int(pending)
     if command == "update" and not configure and not result.changes:
         validate_box_links(args.box or box_path())
         apply(result, source)
@@ -615,7 +591,7 @@ def run_project(args: argparse.Namespace) -> int:
     if not args.yes and not confirm_plan(result, interactive=hasattr(args, "menu_action")):
         console.print(cancelled)
         return 0
-    if command == "update":
+    if command in {"init", "update"}:
         validate_box_links(args.box or box_path())
     count = apply(result, source)
     if hasattr(args, "menu_action") and count:
@@ -637,6 +613,8 @@ def configure_project(
     selection = document["selection"]
     selected = list(selection.get("components", []))
     excluded = list(selection.get("excluded", []))
+    if hasattr(args, "profile_excluded"):
+        excluded = sorted(set(excluded).union(args.profile_excluded))
     previously_excluded = set(excluded)
     if args.manage:
         unknown = set(args.manage) - set(excluded)
@@ -797,6 +775,9 @@ def main() -> int:
         load_settings()
         return run(parser().parse_intermixed_args())
     except (KitFlowError, OSError, UnicodeError) as error:
+        if "--json" in sys.argv[1:]:
+            inspection.emit({"error": str(error)})
+            return 2
         console.print(f"{tr('Error')}: {tr(str(error))}", style="red", markup=False)
         return 2
     except KeyboardInterrupt, EOFError:

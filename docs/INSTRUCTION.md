@@ -5,6 +5,7 @@
 - [Create or update a project](../src/kitflow/INSTRUCTION.md#project-setup-and-updates).
 - [Review history and undo changes](../src/kitflow/INSTRUCTION.md#history-and-undo).
 - [Run and configure mise tasks](../src/kitflow/INSTRUCTION.md#run-and-configure-mise-tasks).
+- [Preview changes, reuse profiles and diagnose problems](../src/kitflow/INSTRUCTION.md#previews-profiles-and-diagnostics).
 - [Look up a command](../src/kitflow/INSTRUCTION.md#command-reference).
 - [Customize your Box](CATALOG.md) or start with the
   [personal instructions example](examples/personal-instructions.toml).

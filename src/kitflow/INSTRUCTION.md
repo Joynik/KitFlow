@@ -76,6 +76,10 @@ outside the project. Backups are private to your account but unencrypted. They c
 confidential project data. KitFlow excludes files named `.env`. Disabling backups leaves existing
 copies in place.
 
+Keep each new JSON snapshot together with its matching `.files` directory, if present. KitFlow
+checks file contents against recorded hashes before restoring. It also reads older inline backups.
+Older versions cannot restore the new format.
+
 Run `kitflow history` to browse snapshots or `kitflow undo` to open the latest one. Select a file to
 compare it with its previous version. Confirm **Undo latest change** to restore the latest set and
 remove that snapshot. KitFlow stops if affected file contents or permissions changed since the
@@ -129,8 +133,8 @@ In **Choose changes manually**, all boxes start unchecked. Creation-only files a
 2. Move through edits with Up/Down. Compare current and proposed content side by side, or stacked in
    a narrow terminal. Use Space or Enter to select an edit; Left returns to files.
 3. Choose **Apply selected** to confirm. Escape returns to files, then asks before discarding
-   selections. KitFlow validates the resulting TOML and checks that files still match the version
-   you reviewed.
+   selections. KitFlow validates the resulting TOML and JSON and checks that files still match the
+   version you reviewed.
 
 Text files offer groups of changed lines. Binary files and links are selected as whole entries. For
 `mise.toml`, select a managed task, environment entry or box-defined setting. Detached tasks and
@@ -264,9 +268,10 @@ to use.
 
 Use `db:backup FILE` and `db:restore FILE` for SQLite or PostgreSQL. Defaults are
 `database_backup_file` and `database_restore_file`. Backups refuse to overwrite existing files.
-**Stop application writes before restoring and use trusted SQL.** Restore replaces data. SQLite
-stages restores in a temporary database. It refuses pending WAL files, empty output files and SQL
-dumps that leave a transaction open. PostgreSQL restores in a transaction.
+**Stop application writes before restoring and use trusted SQL.** Restore replaces data. SQLite uses
+a temporary database for preparation and restore. Both operations stop on a pending `-journal`,
+`-wal` or `-shm` file, empty output or an open transaction. Let SQLite finish recovery before
+retrying. PostgreSQL restores in a transaction.
 
 - **SQLite.** With `SQLITE_MODE="local"`, set `SQLITE_DATABASE_PATH` to an absolute path or a path
   relative to mise.toml. `db:prepare` creates a new file and accepts initial SQL via
@@ -310,6 +315,42 @@ nested apps, move the initial files and set `prisma_config`, `prisma_schema_path
 - `prisma:status` checks migration status; `prisma:format` formats the schema. Tasks preserve
   diagnostics and never automatically accept data loss or reset the database.
 
+## Previews, profiles and diagnostics
+
+```bash
+kitflow init -c python,ruff --dry-run
+kitflow update --dry-run
+kitflow why task.lint
+kitflow profile save backend
+kitflow profile list
+kitflow profile apply backend -p ../other --dry-run
+kitflow refresh --dry-run
+kitflow refresh --rollback --dry-run
+```
+
+Project previews use the local Box and leave the project unchanged. A conflict or a required
+migration returns 1. The preview stops at the migration. A successful preview returns 0. Run
+`kitflow why PATH` or pass a block ID to see active rules, templates, ownership and conflicts.
+
+Use `kitflow status --json` or `kitflow diff --json` for versions, components and changes. A newer
+Box alone counts as a pending change. Diffs omit protected `.env` files and managed ignore blocks.
+Other diffs can contain private data. `kitflow check --json` lists issues by path. Errors return 2.
+
+`kitflow doctor` also checks common tools on PATH, literal project directories, permissions and
+backups. It never runs tools or evaluates mise expressions. Check runtime overrides separately.
+
+Profiles store only component and exclusion lists in `$XDG_CONFIG_HOME/kitflow-profiles/` (default
+`~/.config/kitflow-profiles/`). Use `profile save NAME -y` to replace a profile. Applying replaces
+the selection and keeps exclusions from both projects. Omit `--dry-run` to review and confirm the
+plan. Use `-y` to confirm without interaction. Conflicts still stop the operation.
+
+`refresh --dry-run` downloads and checks a temporary Box. It lists added (+), removed (-) and
+changed (~) rules and files. A personal override carries the label `personal`. A refresh that
+changes files keeps one previous standard layer in `.kitflow-previous/`. Run
+`kitflow refresh --rollback` to swap the two local versions without downloading. Manual changes to
+either version block rollback. Projects and personal files stay unchanged. Refresh again before
+updating a project that already uses a newer Box.
+
 ## Command reference
 
 | Command | Purpose |
@@ -323,6 +364,9 @@ nested apps, move the initial files and set `prisma_config`, `prisma_schema_path
 | `kitflow update` | Apply updates, review individual edits or change setup |
 | `kitflow status` / `kitflow diff` | List pending changes / show proposed differences |
 | `kitflow config` | Show configuration paths without creating the box |
+| `kitflow why PATH` | Explain a generated file or block |
+| `kitflow doctor` | Inspect project paths, tools and backups |
+| `kitflow profile` | Use `list`, `save NAME` or `apply NAME` |
 | `kitflow check` | Validate the box and connected project |
 | `kitflow show` | Print what the local Box generates for the selected components |
 | `kitflow -i` / `-h` / `-v` | Read the offline guide / show help / show the version |
