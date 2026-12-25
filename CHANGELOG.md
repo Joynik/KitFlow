@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+## 0.27.0 — 2026-12-25
+
+### Added
+
+- Select GPUI alongside other desktop frameworks. Configure Cargo, GPUI Component, the inspector and
+  testing APIs. Choose a starter window separately in a new project.
+- Run, diagnose and build GPUI applications. Create a local macOS app bundle with an optional icon.
+
+### Fixed
+
+- Switch between Tauri and GPUI without redirecting the new manifest to the previous default
+  directory. Keep custom paths and offer to deselect unused frontend tools.
+- Keep nested paths under configured directories. Preserve Cargo dependency sources, versions and
+  features. Reject dependency additions to a virtual workspace root.
+
 ## 0.26.0 — 2026-12-25
 
 ### Added
