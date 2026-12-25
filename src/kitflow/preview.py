@@ -47,11 +47,7 @@ def preview(
     if kind == "files":
         return "".join(f"{path}\n" for path in sorted({*files, "mise.toml"})).encode()
     if kind == "defaults" or (kind == "file" and target == "mise.toml"):
-        text = ""
-        for artifact in artifacts.values():
-            if artifact.kind == "defaults":
-                assert isinstance(artifact.content, bytes)
-                text = mise.add_defaults(text, artifact.content)
+        text = mise.effective_defaults(artifacts.values()).decode()
         edits = []
         for artifact in artifacts.values():
             if artifact.kind == "env" or (kind == "file" and artifact.kind == "task"):

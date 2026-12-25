@@ -2,7 +2,6 @@
 
 import hashlib
 import os
-import re
 import tempfile
 from copy import deepcopy
 from dataclasses import dataclass, field, replace
@@ -12,11 +11,10 @@ from typing import Literal
 import tomlkit
 
 from kitflow import file_blocks, manifests, mise
-from kitflow.catalog import Artifact, Catalog, KitFlowError, known_fields, safe_path
+from kitflow.catalog import Artifact, Catalog, KitFlowError, safe_path
 from kitflow.i18n import tr
 from kitflow.locking import directory_lock
-
-CONFIG = "kitflow.toml"
+from kitflow.project_config import CONFIG, parse_config
 
 
 def digest(content: bytes | str) -> str:
@@ -43,84 +41,6 @@ def load_config(root: Path) -> dict:
     return parse_config(root, read_file(root / CONFIG))
 
 
-def parse_config(root: Path, content: bytes | None) -> dict:
-    if content is None:
-        return {"schema": 1, "selection": {"components": [], "excluded": []}, "state": {}}
-    try:
-        document = tomlkit.parse(content.decode())
-        known_fields(
-            document,
-            {"schema", "box_version", "migrated_box_version", "selection", "source", "state"},
-            "project",
-        )
-        schema = document.get("schema")
-        if not isinstance(schema, int) or isinstance(schema, bool) or schema != 1:
-            raise KitFlowError(tr("Unsupported kitflow.toml schema"))
-        for name in ("box_version", "migrated_box_version"):
-            version = document.get(name, 0)
-            if not isinstance(version, int) or isinstance(version, bool) or version < 0:
-                raise KitFlowError(tr("{value0} must be a nonnegative integer", value0=name))
-        selection = document["selection"]
-        known_fields(selection, {"components", "excluded"}, "selection")
-        for name in ("components", "excluded"):
-            value = selection.get(name, [])
-            if not isinstance(value, list) or any(not isinstance(x, str) for x in value):
-                raise KitFlowError(tr("selection.{value1} must be an array", value1=name))
-            if len(value) != len(set(value)):
-                raise KitFlowError(tr("selection.{value1} contains duplicate IDs", value1=name))
-        for section in ("source", "state"):
-            if not isinstance(document.get(section, {}), dict):
-                raise KitFlowError(tr("{value0} must be a table", value0=section))
-        state = document.get("state", {})
-        known_fields(state, {"artifacts", "seeded_mise_keys", "excluded_paths"}, "state")
-        excluded_paths = state.get("excluded_paths", [])
-        if not isinstance(excluded_paths, list) or any(
-            not isinstance(path, str) for path in excluded_paths
-        ):
-            raise KitFlowError(tr("Invalid state.excluded_paths"))
-        for path in excluded_paths:
-            safe_path(root, path, allow_link=True)
-        records = state.get("artifacts", {})
-        seeded = state.get("seeded_mise_keys", [])
-        if not isinstance(seeded, list) or any(
-            not isinstance(key, list)
-            or len(key) < 2
-            or key[0] not in mise.DEFAULT_SECTIONS
-            or any(not isinstance(part, str) for part in key)
-            for key in seeded
-        ):
-            raise KitFlowError(tr("Invalid state.seeded_mise_keys"))
-        if not isinstance(records, dict):
-            raise KitFlowError(tr("state.artifacts must be a table"))
-        for identity, record in records.items():
-            known_fields(
-                record, {"path", "kind", "key", "sha256", "once"}, f"state.artifacts.{identity}"
-            )
-            if not isinstance(record.get("path"), str):
-                raise KitFlowError(tr("Invalid state record: {value1}", value1=identity))
-            kind = record.get("kind", "file")
-            if kind not in {"file", "symlink", "block", "task", "env", "defaults"}:
-                raise KitFlowError(tr("Invalid artifact kind: {value1}", value1=identity))
-            if kind in {"task", "env", "defaults"} and record["path"] != "mise.toml":
-                raise KitFlowError(tr("Task and environment state must target mise.toml"))
-            if kind in {"file", "symlink", "block"} and record["path"] == "mise.toml":
-                raise KitFlowError(tr("mise.toml cannot be managed as a whole file"))
-            if not isinstance(record.get("key"), str):
-                raise KitFlowError(tr("Invalid key in state record: {value1}", value1=identity))
-            checksum = record.get("sha256")
-            if not isinstance(checksum, str) or not re.fullmatch(r"[0-9a-f]{64}", checksum):
-                raise KitFlowError(tr("Invalid sha256 in state record: {value1}", value1=identity))
-            if "once" in record and not isinstance(record["once"], bool):
-                raise KitFlowError(tr("Invalid once in state record: {value1}", value1=identity))
-            safe_path(root, record["path"], allow_link=kind in {"file", "symlink", "block"})
-        for value in document.get("source", {}).values():
-            if not isinstance(value, str):
-                raise KitFlowError(tr("Source settings must be strings"))
-        return document
-    except (ValueError, KeyError, TypeError) as error:
-        raise KitFlowError(tr("Invalid kitflow.toml: {value1}", value1=error)) from error
-
-
 @dataclass
 class Change:
     artifact: Artifact
@@ -143,6 +63,8 @@ class Plan:
     snapshots: dict[str, bytes | str | None] = field(default_factory=dict)
     box_version: int | None = None
     retiring_mise: set[str] = field(default_factory=set)
+    desired: dict[str, Artifact] = field(default_factory=dict)
+    validation: dict[str, tuple[str, str | None]] = field(default_factory=dict)
 
 
 def resolve_file_directories(
@@ -181,6 +103,7 @@ def has_alternative(result: Plan, path: Path, alternatives: tuple[str, ...]) -> 
         if not key or sibling.is_symlink():
             if os.path.lexists(sibling):
                 return True
+            result.snapshots[sibling.relative_to(result.root).as_posix()] = None
             continue
         relative = sibling.relative_to(result.root).as_posix()
         if relative not in result.snapshots:
@@ -322,6 +245,58 @@ def plan_file_change(
     )
 
 
+def departing_environment(catalog, result, records):
+    """Only switch an unchanged, seeded literal from a retiring settings rule."""
+    previous = set(result.document.get("selection", {}).get("components", []))
+    if not previous - set(result.selected):
+        return {}
+    tracked = {tuple(key) for key in result.document.get("state", {}).get("seeded_mise_keys", [])}
+    old = {}
+    for row in getattr(catalog, "data", {}).get("defaults", []):
+        name = "defaults." + row["id"]
+        if name in result.desired or name not in records or not catalog.enabled(row, previous):
+            continue
+        env = mise.parse(catalog.template(row["template"]).decode()).get("env", {})
+        for key, value in env.items():
+            if ("env", key) in tracked and isinstance(value, str) and "{" not in value:
+                old.setdefault(key, value)
+    return old
+
+
+def plan_defaults(result, artifact, target, record, reset, departing):
+    snapshot = result.snapshots["mise.toml"]
+    assert not isinstance(snapshot, str)
+    text = (snapshot or b"").decode()
+    if reset and target:
+        if not any(c.operation == "reset-defaults" for c in result.changes):
+            content = mise.effective_defaults(result.desired.values())
+            result.changes.append(Change(artifact, None, content, "reset-defaults"))
+    elif target and not record:
+        assert isinstance(target.content, bytes)
+        content = mise.missing_defaults(text, target.content)
+        operation = "create" if content else "adopt"
+        if departing:
+            current = mise.parse(text).get("env", {})
+            incoming = mise.parse(target.content.decode()).get("env", {})
+            switched = {
+                key: incoming[key]
+                for key, old in departing.items()
+                if current.get(key) == old and key in incoming and incoming[key] != old
+            }
+            if switched:
+                content = mise.reset_defaults(
+                    content.decode(), tomlkit.dumps({"env": switched}).encode()
+                ).encode()
+                operation = "reset-defaults"
+                for key in switched:
+                    departing.pop(key)
+        result.changes.append(
+            Change(artifact, None, content, operation, reason="Seed missing user settings")
+        )
+    elif not target and record:
+        result.changes.append(Change(artifact, None, None, "forget"))
+
+
 def plan(
     root: Path,
     catalog: Catalog,
@@ -349,6 +324,11 @@ def plan(
         snapshot = read_file(root / "mise.toml")
         result.snapshots["mise.toml"] = snapshot
         desired = resolve_file_directories(root, desired, snapshot)
+    result.desired = desired
+    if reset and any(artifact.template is not None for artifact in desired.values()):
+        from kitflow.check import validation_policy
+
+        result.validation = validation_policy(catalog, desired)
     result.retiring_mise = {
         identity
         for identity, record in records.items()
@@ -359,6 +339,7 @@ def plan(
         item.path for item in desired.values() if item.kind in {"file", "symlink", "block"}
     }
     excluded_paths = scope_exclusions(result, candidates, excluded)
+    departing = departing_environment(catalog, result, records) if not reset else {}
     mise_data = None
     spans = {}
     for identity, artifact in candidates.items():
@@ -366,14 +347,14 @@ def plan(
             # A replacement ID now owns this path. Retire only the previous record.
             result.changes.append(Change(artifact, None, None, "forget"))
             continue
-        if reset and artifact.path == ".env":
+        if reset and artifact.is_dotenv:
             continue
         if is_excluded(artifact, excluded, excluded_paths) and (
             not reset or artifact.kind in {"task", "env"}
         ):
             continue
-        if artifact.path == ".env":
-            path = root / artifact.path
+        if artifact.is_dotenv:
+            path = safe_path(root, artifact.path, allow_link=True)
             if (
                 identity in desired
                 and identity not in records
@@ -407,23 +388,7 @@ def plan(
                 continue
             current = owned[2] if owned else None
         if artifact.kind == "defaults":
-            if reset and target:
-                result.changes.append(Change(artifact, None, target.content, "reset-defaults"))
-            elif target and not record:
-                assert not isinstance(current_file, str)
-                assert isinstance(target.content, bytes)
-                content = mise.missing_defaults((current_file or b"").decode(), target.content)
-                result.changes.append(
-                    Change(
-                        artifact,
-                        None,
-                        content,
-                        "create" if content else "adopt",
-                        reason="Seed missing user settings",
-                    )
-                )
-            elif not target and record:
-                result.changes.append(Change(artifact, None, None, "forget"))
+            plan_defaults(result, artifact, target, record, reset, departing)
             continue
         if artifact.kind in {"task", "env"}:
             assert not isinstance(current_file, str)
@@ -605,11 +570,7 @@ def project_lock(root: Path):
     return directory_lock(root, tr("Another KitFlow command is updating this project"))
 
 
-def _apply(result: Plan, source: dict):
-    if any(change.decision == "pending" for change in result.changes):
-        raise KitFlowError(
-            tr("Resolve conflicts before applying; --yes does not overwrite conflicts")
-        )
+def project_state(result: Plan, source: dict, seeded_keys):
     document = deepcopy(result.document)
     document["schema"] = 1
     selection = document.setdefault("selection", {})
@@ -619,7 +580,6 @@ def _apply(result: Plan, source: dict):
     excluded_paths = set(state.get("excluded_paths", []))
     records = state.setdefault("artifacts", {})
     document["source"] = source
-    writes, seeded_keys = render_writes(result)
     for change in result.changes:
         artifact = change.artifact
         if change.decision == "skip":
@@ -659,7 +619,18 @@ def _apply(result: Plan, source: dict):
         document["box_version"] = result.box_version
     if seeded_keys or "seeded_mise_keys" in state:
         state["seeded_mise_keys"] = [list(key) for key in sorted(seeded_keys)]
-    writes[CONFIG] = tomlkit.dumps(document).encode()
+    return tomlkit.dumps(document).encode()
+
+
+def _apply(result: Plan, source: dict):
+    if any(change.decision == "pending" for change in result.changes):
+        raise KitFlowError(
+            tr("Resolve conflicts before applying; --yes does not overwrite conflicts")
+        )
+    writes, seeded_keys = render_writes(result)
+    config = project_state(result, source, seeded_keys)
+    if config != result.snapshots.get(CONFIG):
+        writes[CONFIG] = config
     for name, before in result.snapshots.items():
         path = (
             result.root / CONFIG

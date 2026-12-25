@@ -21,7 +21,7 @@ from textual.widgets import (
 
 from kitflow.controls import CONTROLS_CSS, Confirmation, LocalFooter
 from kitflow.i18n import MenuText, tr
-from kitflow.reset import Edit, ResetFile
+from kitflow.reset import Edit, ResetFile, line_matcher
 from kitflow.settings import prefs
 from kitflow.terminal import Components, KitFlowApp
 
@@ -190,9 +190,7 @@ class DiffView[Result](KitFlowApp[Result]):
         self.position = 0
         height = 0
         context = int(prefs["diff.context"])
-        for tag, i, j, start, end in SequenceMatcher(
-            None, old, new, autojunk=max(len(old), len(new)) > 1500
-        ).get_opcodes():
+        for tag, i, j, start, end in line_matcher(old, new).get_opcodes():
             changed = tag != "equal"
             if changed:
                 self.positions.append(height)
@@ -420,14 +418,15 @@ class ResetFiles(DiffView[dict[str, set[int]] | None]):
         self.action_collapse()
 
     def file_prompt(self, name: str) -> Text:
-        total = len(self.candidates[name].edits)
+        total = self.candidates[name].edit_count
         count = len(self.selected.get(name, ()))
         label = Text(name)
         if name != "mise.toml" and any(
             change.artifact.once for change in self.candidates[name].changes
         ):
             label.append("  " + tr("Creation-only"), style="italic")
-        label.append(f"  {count}/{total} " + tr("selected"), style="dim")
+        if total is not None:
+            label.append(f"  {count}/{total} " + tr("selected"), style="dim")
         return label
 
     def record(self, name: str, selected: set[int]):
@@ -502,6 +501,7 @@ class ResetFiles(DiffView[dict[str, set[int]] | None]):
         )
         entries.highlighted = 0
         entries.focus()
+        choices.replace_option_prompt_at_index(choices.highlighted, self.file_prompt(name))
         self.show_edit(self.candidates[name].edits[0])
 
     @on(SelectionList.SelectionHighlighted, "#edits")

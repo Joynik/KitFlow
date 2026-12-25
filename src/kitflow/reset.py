@@ -1,9 +1,8 @@
 """Build selectable reset edits and translate the selection into the guarded plan."""
 
 import difflib
-import json
-import tomllib
 from collections import defaultdict
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 from pathlib import PurePosixPath
 
@@ -11,6 +10,7 @@ import tomlkit
 
 from kitflow import mise
 from kitflow.catalog import KitFlowError
+from kitflow.check import validate_content
 from kitflow.engine import Change, Plan, preview_files, update_mise
 from kitflow.i18n import tr
 
@@ -45,6 +45,10 @@ def display(value: bytes | str | None) -> str:
     return tr("Binary file")
 
 
+def line_matcher(old, new):
+    return difflib.SequenceMatcher(None, old, new, autojunk=max(len(old), len(new)) > 1500)
+
+
 def text_edits(before: bytes, after: bytes) -> list[Edit]:
     if b"\0" in before or b"\0" in after:
         return []
@@ -55,7 +59,7 @@ def text_edits(before: bytes, after: bytes) -> list[Edit]:
         return []
     old, new = before.splitlines(keepends=True), after.splitlines(keepends=True)
     edits = []
-    for group in difflib.SequenceMatcher(None, old, new, autojunk=False).get_grouped_opcodes(2):
+    for group in line_matcher(old, new).get_grouped_opcodes(2):
         modified = [opcode for opcode in group if opcode[0] != "equal"]
         if not modified:
             continue
@@ -146,10 +150,24 @@ def mise_edits(changes: list[Change], before: bytes | None) -> list[Edit]:
     return edits
 
 
-@dataclass
 class ResetFile:
-    changes: list[Change]
-    edits: list[Edit]
+    """Defer line comparisons until a file is opened or selected."""
+
+    def __init__(self, changes: list[Change], edits: list[Edit] | Callable[[], list[Edit]]):
+        self.changes = changes
+        self._edits: list[Edit] | Callable[[], list[Edit]] = edits
+
+    @property
+    def edit_count(self):
+        return None if callable(self._edits) else len(self._edits)
+
+    @property
+    def edits(self) -> list[Edit]:
+        if isinstance(self._edits, list):
+            return self._edits
+        edits = self._edits()
+        self._edits = edits
+        return edits
 
     def selected_changes(self, selected: set[int]) -> list[Change]:
         if not selected:
@@ -192,6 +210,23 @@ class ResetFile:
         return [replace(original, after=b"".join(lines), state_baseline=original.after)]
 
 
+def file_edits(name, changes, before, after):
+    base = changes[0]
+    if name == "mise.toml":
+        assert before is None or isinstance(before, bytes)
+        edits = mise_edits(changes, before)
+    elif isinstance(base.before, bytes) and isinstance(base.after, bytes):
+        edits = text_edits(base.before, base.after)
+    else:
+        edits = []
+    if not edits:
+        action = (
+            "Add file" if before is None else "Remove file" if after is None else "Replace file"
+        )
+        edits = [Edit(tr(action), display(before), display(after))]
+    return edits
+
+
 def reset_files(result: Plan) -> dict[str, ResetFile]:
     changes_by_path = defaultdict(list)
     for change in result.changes:
@@ -200,19 +235,10 @@ def reset_files(result: Plan) -> dict[str, ResetFile]:
     files = {}
     for name, (before, after) in preview_files(result).items():
         changes = changes_by_path[name]
-        base = changes[0]
-        if name == "mise.toml":
-            assert before is None or isinstance(before, bytes)
-            edits = mise_edits(changes, before)
-        elif isinstance(base.before, bytes) and isinstance(base.after, bytes):
-            edits = text_edits(base.before, base.after)
-        else:
-            edits = []
-        if not edits:
-            action = (
-                "Add file" if before is None else "Remove file" if after is None else "Replace file"
-            )
-            edits = [Edit(tr(action), display(before), display(after))]
+
+        def edits(name=name, changes=changes, before=before, after=after):
+            return file_edits(name, changes, before, after)
+
         files[name] = ResetFile(changes, edits)
     return files
 
@@ -224,36 +250,27 @@ def select_reset(result: Plan, files: dict[str, ResetFile], selected: dict[str, 
         for change in file.selected_changes(selected.get(name, set()))
     ]
     chosen = replace(result, changes=changes)
-    json_manifests = {
-        change.artifact.path
-        for change in changes
-        if change.artifact.additions is not None and change.artifact.path.endswith(".json")
-    }
     for name, (_, content) in preview_files(chosen).items():
         if not isinstance(content, bytes):
             continue
-        if name in json_manifests:
-            try:
-                json.loads(content)
-            except ValueError as error:
-                raise KitFlowError(
-                    tr(
-                        "Selected changes would produce invalid JSON in {value1}: {value3}",
-                        value1=name,
-                        value3=error,
-                    )
-                ) from error
-        elif PurePosixPath(name).suffix == ".toml":
-            try:
-                tomllib.loads(content.decode())
-                if name == "mise.toml":
-                    mise.blocks(content.decode())
-            except (ValueError, UnicodeError) as error:
-                raise KitFlowError(
-                    tr(
-                        "Selected changes would produce invalid TOML in {value1}: {value3}",
-                        value1=name,
-                        value3=error,
-                    )
-                ) from error
+        suffix, mode = result.validation.get(name, (PurePosixPath(name).suffix.lower(), None))
+        try:
+            validate_content(content, suffix, mode)
+            if name == "mise.toml":
+                mise.blocks(content.decode())
+        except ValueError as error:
+            message = (
+                tr(
+                    "Selected changes would produce invalid TOML in {value1}: {value3}",
+                    value1=name,
+                    value3=error,
+                )
+                if suffix == ".toml" and mode != "jsonc"
+                else tr(
+                    "Selected changes would produce invalid JSON in {value1}: {value3}",
+                    value1=name,
+                    value3=error,
+                )
+            )
+            raise KitFlowError(message) from error
     result.changes = changes

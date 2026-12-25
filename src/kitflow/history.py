@@ -47,6 +47,27 @@ def fingerprint(value):
     return None if value is None else digest(value)
 
 
+def discard(path, items=None):
+    folder = path.with_suffix(".files")
+    if folder.is_dir() and not folder.is_symlink():
+        if items is None:
+            try:
+                items = json.loads(path.read_bytes())
+            except ValueError:
+                items = {}
+        if isinstance(items, dict):
+            for name, row in items.items():
+                if isinstance(row, dict) and "payload" in row:
+                    payload_file(path, name).unlink(missing_ok=True)
+        if not any(folder.iterdir()):
+            folder.rmdir()
+    path.unlink(missing_ok=True)
+
+
+def payload_file(path, name):
+    return path.with_suffix(".files") / digest(os.fsencode(name))
+
+
 @contextmanager
 def backup(root, snapshots, writes):
     items = {}
@@ -63,7 +84,8 @@ def backup(root, snapshots, writes):
                 )
                 if isinstance(after, bytes)
                 else None,
-                "value": base64.b64encode(before).decode() if isinstance(before, bytes) else before,
+                "value": None if isinstance(before, bytes) else before,
+                **({"payload": digest(before)} if isinstance(before, bytes) else {}),
                 "mode": (root / name).lstat().st_mode & 0o777 if before is not None else None,
             }
     if not items:
@@ -79,8 +101,14 @@ def backup(root, snapshots, writes):
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
     folder.chmod(0o700)
     path = folder / f"{time.time_ns()}.json"
-    atomic_write(path, json.dumps(items).encode(), 0o600)
+    payloads = path.with_suffix(".files")
+    if any(row["file"] for row in items.values()):
+        payloads.mkdir(mode=0o700)
     try:
+        for name, row in items.items():
+            if row["file"]:
+                atomic_write(payload_file(path, name), snapshots[name], 0o600)
+        atomic_write(path, json.dumps(items).encode(), 0o600)
         yield
     except RollbackError as error:
         # A normal undo checks every entry against its post-write state.
@@ -88,28 +116,33 @@ def backup(root, snapshots, writes):
         try:
             if remaining:
                 atomic_write(path, json.dumps(remaining).encode(), 0o600)
+                for name, row in items.items():
+                    if row["file"] and name not in remaining:
+                        payload_file(path, name).unlink(missing_ok=True)
             else:
-                path.unlink(missing_ok=True)
+                discard(path, items)
         except OSError as cleanup:
             raise error from cleanup
         raise
     except BaseException:
-        path.unlink(missing_ok=True)
+        discard(path, items)
         raise
     for old in entries(root)[int(prefs["backup.limit"]) :]:
-        old.unlink(missing_ok=True)
+        discard(old)
 
 
-def read_snapshot(root, path):
+def read_snapshot(root, path, *, preview=None, metadata=False):
     if path.is_symlink() or path.parent != directory(root) or path.parent.is_symlink():
         raise KitFlowError(tr("Invalid backup path"))
     try:
-        return decode_snapshot(root, json.loads(path.read_bytes()))
+        return decode_snapshot(
+            root, json.loads(path.read_bytes() if preview is None else preview), path, metadata
+        )
     except (KeyError, TypeError, ValueError, AttributeError) as error:
         raise KitFlowError(tr("Invalid backup")) from error
 
 
-def decode_snapshot(root, items):
+def decode_snapshot(root, items, path, metadata):
     if not isinstance(items, dict) or not items:
         raise KitFlowError(tr("Invalid backup"))
     writes, modes = {}, {}
@@ -123,9 +156,18 @@ def decode_snapshot(root, items):
             safe_path(root, name, allow_link=True)
         if Path(name).name == ".env":
             raise KitFlowError(tr("Invalid backup entry"))
-        writes[name] = (
-            base64.b64decode(row["value"], validate=True) if row["file"] else row["value"]
-        )
+        if row["file"] and "payload" in row:
+            payload = payload_file(path, name)
+            if payload.parent.is_symlink() or payload.is_symlink() or not payload.is_file():
+                raise KitFlowError(tr("Invalid backup"))
+            writes[name] = b"" if metadata else payload.read_bytes()
+            if not metadata and digest(writes[name]) != row["payload"]:
+                raise KitFlowError(tr("Invalid backup"))
+        else:
+            # Snapshots created before external payloads used inline base64.
+            writes[name] = (
+                base64.b64decode(row["value"], validate=True) if row["file"] else row["value"]
+            )
         modes[name] = row["mode"]
         if writes[name] is not None and (
             not isinstance(writes[name], (str, bytes))
@@ -142,7 +184,7 @@ def restore(root, path, preview):
     with project_lock(root):
         if entries(root)[:1] != [path] or path.read_bytes() != preview:
             raise KitFlowError(tr("History changed. Review the latest backup again."))
-        items, writes, modes = read_snapshot(root, path)
+        items, writes, modes = read_snapshot(root, path, preview=preview)
         snapshots = {name: read_entry(root / name) for name in items}
         for name, value in snapshots.items():
             mode = (root / name).lstat().st_mode & 0o777 if isinstance(value, bytes) else None
@@ -151,4 +193,4 @@ def restore(root, path, preview):
             ):
                 raise KitFlowError(f"{tr('File changed since backup')}: {name}")
         write_files(root, snapshots, writes, modes)
-        path.unlink()
+        discard(path, items)

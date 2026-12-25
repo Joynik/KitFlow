@@ -20,6 +20,13 @@ def require_supported_migration(required: int):
         )
 
 
+def require_project_version(available: int, applied: int):
+    if available and available < applied:
+        raise KitFlowError(
+            tr("Project uses Box {value1}; refresh the local Box first", value1=applied)
+        )
+
+
 def plan_migrations(
     root: Path, document: dict, snapshot: bytes | None, required: int
 ) -> Plan | None:

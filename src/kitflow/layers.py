@@ -4,10 +4,75 @@ import re
 import tomllib
 from pathlib import Path
 
-from kitflow.catalog import CURRENT_SCHEMA, KitFlowError, safe_path
+from kitflow.catalog import CURRENT_SCHEMA, KitFlowError, known_fields, safe_path
 from kitflow.i18n import tr
 
 SECTIONS = ("components", "files", "tasks", "env", "defaults", "steps")
+
+
+BOX_FIELDS = {
+    "steps": {"id", "label", "categories", "description", "order", "when", "when_any"},
+    "components": {
+        "id",
+        "label",
+        "category",
+        "description",
+        "requires",
+        "conflicts",
+        "recommended",
+        "when",
+        "when_any",
+    },
+    "files": {
+        "id",
+        "path",
+        "template",
+        "when",
+        "when_any",
+        "when_not",
+        "mode",
+        "empty",
+        "fragments",
+        "additions",
+        "directory_var",
+        "alternatives",
+        "format",
+        "mise_defaults",
+    },
+    "tasks": {
+        "id",
+        "name",
+        "template",
+        "preamble",
+        "when",
+        "when_any",
+        "when_not",
+        "directory_env",
+        "description",
+        "alias",
+        "usage",
+        "hide",
+        "quiet",
+    },
+    "env": {"id", "name", "value", "when", "when_any"},
+    "defaults": {"id", "template", "when", "when_any", "example_section"},
+}
+
+
+def validate_fields(sources):
+    for source, data in sources:
+        known_fields(data, {"schema", "disabled", *BOX_FIELDS}, str(source / "kitflow-box.toml"))
+        for section, allowed in BOX_FIELDS.items():
+            rows = data.get(section, [])
+            if not isinstance(rows, list):
+                raise KitFlowError(tr("{value0} must be an array of tables", value0=section))
+            for index, row in enumerate(rows, 1):
+                location = f"{source}: {section}[{index}]"
+                known_fields(row, allowed, location)
+                if "description" in row and not isinstance(row["description"], str):
+                    raise KitFlowError(tr("{value0}.description must be a string", value0=location))
+                if "empty" in row and type(row["empty"]) is not bool:
+                    raise KitFlowError(tr("{value0}.empty must be a boolean", value0=location))
 
 
 def read_data(root: Path) -> dict:

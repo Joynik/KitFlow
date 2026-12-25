@@ -10,6 +10,7 @@ from kitflow.i18n import tr
 MARKER = re.compile(r"^# kitflow:(begin|end) ([A-Za-z0-9_.:-]+)[ \t]*\r?$", re.MULTILINE)
 DEFAULT_SECTIONS = ("vars", "env", "settings", "task_config")
 HEADER = re.compile(r"^[ \t]*\[.*\][ \t]*(?:#.*)?\r?$", re.MULTILINE)
+NEXT_ENTRY = re.compile(r"(?:[ \t]*(?:#[^\n]*)?\r?\n)*[ \t]*([^\s#])")
 TOKENS = re.compile(
     r"""#[^\n]*"""
     r"""|'''(?s:.*?)'{3,5}"""
@@ -155,6 +156,16 @@ def replace_many(text: str, edits: list[tuple[Artifact, bytes | None]]) -> str:
         span = owned.get(artifact.id)
         if span:
             validate_span(text, artifact, span)
+            if artifact.kind == "task" and content is None:
+                # A key below the closing marker still belongs to the preceding TOML table.
+                entry = NEXT_ENTRY.match(text, span[1])
+                if entry and entry[1] != "[":
+                    raise KitFlowError(
+                        tr(
+                            "Move settings inside the markers before removing {task}",
+                            task=artifact.id,
+                        )
+                    )
             replacements.append((span[0], span[1], wrapped))
         elif wrapped and artifact.kind == "task":
             tasks.append(wrapped)
@@ -253,6 +264,15 @@ def missing_defaults(text: str, content: bytes) -> bytes:
     return tomlkit.dumps(missing(incoming, current)).encode()
 
 
+def effective_defaults(artifacts) -> bytes:
+    """Specific rules precede general fallbacks, including in manual review."""
+    text = ""
+    for artifact in artifacts:
+        if artifact.kind == "defaults":
+            text = add_defaults(text, artifact.content)
+    return text.encode()
+
+
 def add_defaults(text: str, content: bytes) -> str:
     return reset_defaults(text, missing_defaults(text, content))
 
@@ -335,7 +355,9 @@ def reset_defaults(text: str, content: bytes) -> str:
         for name, value in source.items():
             if isinstance(value, dict) and isinstance(target.get(name), dict):
                 merge(target[name], value)
-            else:
+            elif (
+                name not in target or type(target[name]) is not type(value) or target[name] != value
+            ):
                 target[name] = value
 
     merge(document, incoming)

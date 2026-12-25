@@ -9,6 +9,7 @@ from pathlib import Path
 
 from kitflow import mise
 from kitflow.box_layout import layer_paths
+from kitflow.box_migrations import require_project_version, require_supported_migration
 from kitflow.catalog import Artifact, Catalog, KitFlowError, known_fields, safe_path
 from kitflow.engine import (
     CONFIG,
@@ -21,78 +22,9 @@ from kitflow.engine import (
 )
 from kitflow.i18n import tr
 
-BOX_FIELDS = {
-    "steps": {"id", "label", "categories", "description", "order", "when", "when_any"},
-    "components": {
-        "id",
-        "label",
-        "category",
-        "description",
-        "requires",
-        "conflicts",
-        "recommended",
-        "when",
-        "when_any",
-    },
-    "files": {
-        "id",
-        "path",
-        "template",
-        "when",
-        "when_any",
-        "when_not",
-        "mode",
-        "empty",
-        "fragments",
-        "additions",
-        "directory_var",
-        "alternatives",
-        "format",
-        "mise_defaults",
-    },
-    "tasks": {
-        "id",
-        "name",
-        "template",
-        "preamble",
-        "when",
-        "when_any",
-        "when_not",
-        "directory_env",
-        "description",
-        "alias",
-        "usage",
-        "hide",
-        "quiet",
-    },
-    "env": {"id", "name", "value", "when", "when_any"},
-    "defaults": {"id", "template", "when", "when_any", "example_section"},
-}
-
 
 def validate_box(root: Path, *, standard: Path | None = None) -> Catalog:
-    from kitflow.box_layout import layer_paths, resolve_layer
-    from kitflow.layers import load_data
-
-    personal, installed = layer_paths(root)
-    standard = standard if standard is not None else installed
-    if standard is not None:
-        standard = resolve_layer(standard)
-    _, sources = load_data(resolve_layer(personal), standard)
-    for source, data in sources:
-        known_fields(data, {"schema", "disabled", *BOX_FIELDS}, str(source / "kitflow-box.toml"))
-        for section, allowed in BOX_FIELDS.items():
-            rows = data.get(section, [])
-            if not isinstance(rows, list):
-                raise KitFlowError(tr("{value0} must be an array of tables", value0=section))
-            for index, row in enumerate(rows, 1):
-                location = f"{source}: {section}[{index}]"
-                known_fields(row, allowed, location)
-                if "description" in row and not isinstance(row["description"], str):
-                    raise KitFlowError(tr("{value0}.description must be a string", value0=location))
-                if "empty" in row and type(row["empty"]) is not bool:
-                    raise KitFlowError(tr("{value0}.empty must be a boolean", value0=location))
-    return Catalog(root, standard=standard)
+    return Catalog(root, standard=standard, strict=True)
 
 
 def load_validation_rules(root: Path) -> dict[str, str]:
@@ -146,13 +78,104 @@ def validate_syntax(path: Path, suffix: str | None = None, mode: str | None = No
         return
     content = read_file(path)
     if content is not None:
-        text = content.decode("utf-8")
-        if mode == "jsonc":
-            json.loads(jsonc_as_json(text))
-        elif suffix == ".toml":
-            tomllib.loads(text)
-        else:
-            json.loads(text)
+        validate_content(content, suffix, mode)
+
+
+def validate_content(content: bytes, suffix: str, mode: str | None):
+    if mode == "skip":
+        return
+    if mode == "jsonc":
+        json.loads(jsonc_as_json(content.decode()))
+    elif suffix == ".toml":
+        tomllib.loads(content.decode())
+    elif suffix == ".json":
+        json.loads(content.decode())
+
+
+def validation_policy(catalog: Catalog, artifacts):
+    layers = tuple(p for p in (catalog.standard, catalog.root) if p is not None)
+    rules = {}
+    for layer in layers:
+        rules.update(load_validation_rules(layer))
+    return {a.path: file_policy(a, layers, rules) for a in artifacts.values() if a.kind == "file"}
+
+
+def file_policy(artifact, layers, rules):
+    template = artifact.template
+    suffix = Path(artifact.path).suffix.lower()
+    mode = None
+    if template is not None:
+        mode = template_mode(template, layers, rules)
+        if template.suffix.lower() in {".toml", ".json"}:
+            suffix = template.suffix.lower()
+    return suffix, mode
+
+
+def check_composition(catalog: Catalog, row: dict):
+    """Check compatible pairs without rereading the same templates for every selection."""
+    suffix = Path(row["path"]).suffix.lower()
+    fragments = row["fragments"]
+    pieces = {f["template"]: catalog.template(f["template"]) for f in fragments}
+    if row.get("format") != "dotenv" and suffix not in {".toml", ".json"}:
+        for piece in pieces.values():
+            piece.decode()
+        return
+    defaults = []
+    env = []
+    if row.get("mise_defaults"):
+        names = {
+            match[1]
+            for piece in pieces.values()
+            for match in re.finditer(
+                r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=", piece.decode(), re.MULTILINE
+            )
+        }
+        # A fallback can come from a separate defaults file. Retain Box ordering.
+        referenced = set()
+        candidates_by_rule = []
+        for rule in catalog.data["defaults"]:
+            content = catalog.template(rule["template"])
+            data = mise.parse(content.decode())
+            environment = mise.entry_table(data, "env")
+            matching = names.intersection(environment)
+            for name in matching:
+                value = environment[name]
+                if isinstance(value, str):
+                    referenced.update(re.findall(r"\bvars\.([A-Za-z_][A-Za-z0-9_]*)", value))
+            candidates_by_rule.append((rule, content, matching, mise.entry_table(data, "vars")))
+        defaults = [
+            (rule, content)
+            for rule, content, matching, variables in candidates_by_rule
+            if matching or referenced.intersection(variables)
+        ]
+        env = [rule for rule in catalog.data["env"] if rule["name"] in names]
+    candidates = [*fragments, *(rule for rule, _ in defaults), *env]
+    choices = [
+        [*rule.get("when", []), *([option] if option else [])]
+        for rule in candidates
+        for option in rule.get("when_any", []) or [None]
+    ]
+    seen = set()
+    for left, right in itertools.combinations_with_replacement([[], *choices], 2):
+        for option in row.get("when_any", []) or [None]:
+            try:
+                chosen = frozenset(
+                    catalog.resolve(
+                        [*row.get("when", []), *left, *right, *([option] if option else [])]
+                    )
+                )
+            except KitFlowError:
+                continue
+            if chosen in seen or not catalog.enabled(row, set(chosen)):
+                continue
+            seen.add(chosen)
+            selected = set(chosen)
+            examples = mise.dotenv_examples(
+                [(r, c) for r, c in defaults if catalog.enabled(r, selected)],
+                [r for r in env if catalog.enabled(r, selected)],
+            )
+            content = catalog.compose_file(row, selected, examples=examples, pieces=pieces)
+            validate_content(content, suffix, None)
 
 
 def configuration_issues(
@@ -161,6 +184,7 @@ def configuration_issues(
     *,
     standard: Path | None = None,
     check_standard: bool = True,
+    inspect_project=None,
 ) -> list[tuple[Path, str]]:
     issues = []
     personal, installed = layer_paths(box)
@@ -179,36 +203,17 @@ def configuration_issues(
             issues.append((layer / "validation.toml", str(error)))
     try:
         catalog = validate_box(box, standard=standard)
+        require_supported_migration(catalog.required_migration)
     except errors as error:
         issues.append((box / "kitflow-box.toml", str(error)))
     if catalog is not None:
         checked = set()
         for row in catalog.data.get("files", []):
             if "fragments" in row:
-                # Check compatible fragment combinations, including duplicate dotenv keys.
-                fragments = row["fragments"]
-                conditions = [row, *fragments]
-                for condition in conditions:
-                    catalog.enabled(condition, set(catalog.components))
-                choices = [
-                    [*row.get("when", []), *fragment.get("when", []), *([option] if option else [])]
-                    for fragment in fragments
-                    for option in fragment.get("when_any", []) or [None]
-                ]
-                for left, right in itertools.combinations_with_replacement(choices, 2):
-                    for option in row.get("when_any", []) or [None]:
-                        try:
-                            selected = catalog.resolve(
-                                [*left, *right, *([option] if option else [])]
-                            )
-                        except KitFlowError:
-                            continue
-                        try:
-                            catalog.compose_file(row, set(selected))
-                        except errors as error:
-                            issue = (box / "kitflow-box.toml", str(error))
-                            if issue not in issues:
-                                issues.append(issue)
+                try:
+                    check_composition(catalog, row)
+                except errors as error:
+                    issues.append((box / "kitflow-box.toml", f"{row['path']}: {error}"))
                 continue
             if row.get("empty") is True:
                 continue
@@ -227,12 +232,16 @@ def configuration_issues(
                     issues.append((target, str(error)))
     if project is None:
         return issues
-    issues.extend(project_issues(project, catalog, layers, rules))
+    issues.extend(project_issues(project, catalog, layers, rules, inspect_project))
     return list(dict.fromkeys(issues))
 
 
 def project_issues(
-    project: Path, catalog: Catalog | None, layers: tuple[Path, ...], rules: dict[str, str]
+    project: Path,
+    catalog: Catalog | None,
+    layers: tuple[Path, ...],
+    rules: dict[str, str],
+    inspect_project=None,
 ) -> list[tuple[Path, str]]:
     issues = []
     errors = (KitFlowError, OSError, ValueError, TypeError)
@@ -246,6 +255,7 @@ def project_issues(
     try:
         document = load_config(project)
         if catalog is not None:
+            require_project_version(catalog.version, document.get("box_version", 0))
             project_plan = plan(
                 project, catalog, document["selection"].get("components", []), document
             )
@@ -253,8 +263,12 @@ def project_issues(
         issues.append((project / CONFIG, str(error)))
     if document is not None and catalog is not None:
         try:
-            artifacts = catalog.render(document["selection"].get("components", []))
-            if any(artifact.directory_var for artifact in artifacts.values()):
+            artifacts = (
+                project_plan.desired
+                if project_plan
+                else catalog.render(document["selection"].get("components", []))
+            )
+            if not project_plan and any(artifact.directory_var for artifact in artifacts.values()):
                 artifacts = resolve_file_directories(
                     project.resolve(), artifacts, read_file(project / "mise.toml")
                 )
@@ -262,20 +276,11 @@ def project_issues(
             artifacts = {}
         excluded = set(document["selection"].get("excluded", []))
         excluded_paths = set(document.get("state", {}).get("excluded_paths", []))
-        templates = {
-            identity: source
-            for row in catalog.data.get("files", [])
-            for identity, _, source in catalog.file_templates(row)
-        }
-        for identity, artifact in artifacts.items():
+        for artifact in artifacts.values():
             if artifact.kind != "file" or is_excluded(artifact, excluded, excluded_paths):
                 continue
             try:
-                template = templates.get(identity)
-                suffix = template.suffix.lower() if template is not None else None
-                if suffix not in {".toml", ".json"}:
-                    suffix = None
-                mode = template_mode(template, layers, rules) if template is not None else None
+                suffix, mode = file_policy(artifact, layers, rules)
                 validate_syntax(safe_path(project, artifact.path), suffix, mode)
             except errors as error:
                 issues.append((project / artifact.path, str(error)))
@@ -289,9 +294,10 @@ def project_issues(
                 assert isinstance(updated[1], bytes)
                 mise.parse(updated[1].decode())
         content = read_file(path)
+        data = {}
         if content is not None:
             text = content.decode("utf-8")
-            mise.parse(text)
+            data = mise.parse(text)
             for identity, span in mise.blocks(text).items():
                 prefix, _, key = identity.partition(".")
                 if prefix not in {"task", "env"} or not key:
@@ -299,6 +305,8 @@ def project_issues(
                 mise.validate_span(
                     text, Artifact(identity, "mise.toml", b"", kind=prefix, key=key), span
                 )
+        if inspect_project and project_plan:
+            inspect_project(project_plan.selected, mise.entry_table(data, "vars"), issues)
     except errors as error:
         issues.append((path, str(error)))
     return list(dict.fromkeys(issues))

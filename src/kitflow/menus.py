@@ -13,7 +13,6 @@ from kitflow.engine import (
     is_excluded,
     plan,
     read_entry,
-    resolve_file_directories,
 )
 from kitflow.i18n import MenuText, tr
 from kitflow.settings import prefs
@@ -94,17 +93,13 @@ def manage(result, catalog, choose, compare):
     document = result.document
     excluded = set(document["selection"].get("excluded", []))
     paths = set(document.get("state", {}).get("excluded_paths", []))
-    artifacts = catalog.render(result.selected)
-    if any(a.directory_var for a in artifacts.values()):
-        artifacts = resolve_file_directories(
-            result.root, artifacts, result.snapshots.get("mise.toml")
-        )
+    artifacts = result.desired
     sources = origins(catalog)
     options = FileRows()
     changes = {c.artifact.id: c for c in result.changes}
     detached = {key for key, c in changes.items() if c.operation == "detach"}
     for key, item in artifacts.items():
-        if item.kind == "defaults" or item.path == ".env":
+        if item.kind == "defaults" or item.is_dotenv:
             continue
         owned = key in detached or is_excluded(item, excluded, paths)
         state = (
@@ -243,16 +238,21 @@ def show_history(root, undo, choose, console, interactive):
         console.print(tr("No backups."))
         return 0
     options = []
-    for path in paths:
+    for path in [] if undo else paths:
         stamp = datetime.fromtimestamp(int(path.stem) / 1e9).strftime("%Y-%m-%d %H:%M:%S")
-        items, _, _ = history.read_snapshot(root, path)
-        total = len(items)
+        try:
+            total = len(history.read_snapshot(root, path, metadata=True)[0])
+        except KitFlowError, OSError:
+            console.print(f"{stamp} · {tr('Invalid backup')}", markup=False)
+            continue
         options.append(
             (
                 path.name,
                 MenuText(lambda when=stamp, count=total: f"{when} · {tr('Files')}: {count}"),
             )
         )
+    if not undo and not options:
+        return 0
     if not interactive:
         if undo:
             raise KitFlowError(tr("Run interactively to restore files"))
@@ -267,8 +267,8 @@ def show_history(root, undo, choose, console, interactive):
                 return 0
         path = next(p for p in paths if p.name == selected)
         preview = path.read_bytes()
-        _, writes, _ = history.read_snapshot(root, path)
-        actions = [(f"file:{name}", name) for name in writes]
+        items, _, _ = history.read_snapshot(root, path, preview=preview, metadata=True)
+        actions = [(f"file:{name}", name) for name in items]
         if path == paths[0]:
             actions.append(("restore", "Undo latest change"))
         answer = actions[0][0]
@@ -294,6 +294,7 @@ def show_history(root, undo, choose, console, interactive):
                     return 0
                 continue
             name = answer.removeprefix("file:")
+            _, writes, _ = history.decode_snapshot(root, {name: items[name]}, path, False)
             Comparison(name, read_entry(root / name), writes[name]).run()
         if undo:
             return 0
@@ -320,6 +321,6 @@ def inspect_plan(result, choose):
         if selected in (None, "back"):
             return
         change = result.changes[int(selected)]
-        if change.artifact.kind == "block" or change.artifact.path == ".env":
+        if change.artifact.kind == "block" or change.artifact.is_dotenv:
             continue
         Comparison(change.artifact.path, change.before, change.after).run()

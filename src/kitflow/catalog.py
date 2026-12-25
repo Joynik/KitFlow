@@ -4,6 +4,7 @@ import json
 import os
 import re
 from dataclasses import dataclass
+from functools import cache
 from pathlib import Path, PurePosixPath
 
 from kitflow.i18n import tr
@@ -86,6 +87,11 @@ class Artifact:
     additions: tuple[bytes, ...] | None = None
     directory_var: str = ""
     alternatives: tuple[str, ...] = ()
+    template: Path | None = None
+
+    @property
+    def is_dotenv(self) -> bool:
+        return PurePosixPath(self.path).name == ".env"
 
     @property
     def exclusion_key(self) -> str:
@@ -95,7 +101,7 @@ class Artifact:
 
 
 class Catalog:
-    def __init__(self, root: Path, *, standard: Path | None = None):
+    def __init__(self, root: Path, *, standard: Path | None = None, strict=False):
         from kitflow.box_layout import layer_paths, resolve_layer
 
         personal, installed = layer_paths(root)
@@ -107,12 +113,13 @@ class Catalog:
         self.version = box_number(version_root, ".version")
         self.required_migration = box_number(version_root, ".migration")
         try:
-            from kitflow.layers import load_data
+            from kitflow.layers import load_data, validate_fields
 
             self.data, self.sources = load_data(self.root, self.standard)
+            if strict:
+                validate_fields(self.sources)
             for _, data in self.sources:
                 self.validate(data)
-            self.validate(self.data)
             self.components = {}
             for row in self.data.get("components", []):
                 identity = row["id"]
@@ -428,13 +435,24 @@ class Catalog:
         return result
 
     def compose_file(
-        self, row: dict, chosen: set[str], *, examples: tuple[str, ...] = (), check_duplicates=True
+        self,
+        row: dict,
+        chosen: set[str],
+        *,
+        examples: tuple[str, ...] = (),
+        check_duplicates=True,
+        pieces=None,
     ) -> bytes:
         parts = []
         for fragment in row["fragments"]:
             if not self.enabled(fragment, chosen):
                 continue
-            text = self.template(fragment["template"]).decode("utf-8").strip("\r\n")
+            raw = (
+                pieces[fragment["template"]]
+                if pieces is not None
+                else self.template(fragment["template"])
+            )
+            text = raw.decode("utf-8").strip("\r\n")
             if text:
                 parts.append(text)
         parts.extend(examples)
@@ -460,14 +478,17 @@ class Catalog:
         from kitflow.mise import dotenv_examples, missing_defaults
 
         chosen = set(self.resolve(selected, check_conflicts=check_conflicts))
+        # Only cache within this render. The next plan must observe template edits.
+        template = cache(self.template)
         defaults = [
-            (row, self.template(row["template"]))
+            (row, template(row["template"]))
             for row in self.data.get("defaults", [])
             if self.enabled(row, chosen)
         ]
         env_rows = [row for row in self.data.get("env", []) if self.enabled(row, chosen)]
         result = {}
-        paths = set()
+        paths: set[PurePosixPath] = set()
+        parents: set[PurePosixPath] = set()
         file_ids = set()
         for row in self.data.get("files", []):
             if not self.enabled(row, chosen):
@@ -487,16 +508,18 @@ class Catalog:
                 raise KitFlowError(tr("Duplicate or reserved file target: {value1}", value1=path))
             for file_id, target, source in self.file_templates(row):
                 safe_path(self.root, target, allow_link=True)
-                if target == "mise.toml" or any(
-                    target == existing
-                    or PurePosixPath(target) in PurePosixPath(existing).parents
-                    or PurePosixPath(existing) in PurePosixPath(target).parents
-                    for existing in paths
+                location = PurePosixPath(target)
+                if (
+                    target == "mise.toml"
+                    or location in paths
+                    or location in parents
+                    or not paths.isdisjoint(location.parents)
                 ):
                     raise KitFlowError(
                         tr("Duplicate or reserved file target: {value1}", value1=target)
                     )
-                paths.add(target)
+                paths.add(location)
+                parents.update(location.parents)
                 is_link = source is not None and source.is_symlink()
                 kind = "symlink" if is_link else "file"
                 content = (
@@ -535,7 +558,7 @@ class Catalog:
                     if is_link or file_id != identity:
                         raise KitFlowError(tr("Manifest additions require one regular file"))
                     additions = tuple(
-                        self.template(entry["template"])
+                        template(entry["template"])
                         for entry in row["additions"]
                         if self.enabled(entry, chosen)
                     )
@@ -548,6 +571,7 @@ class Catalog:
                     additions=additions,
                     directory_var=row.get("directory_var", ""),
                     alternatives=tuple(row.get("alternatives", [])),
+                    template=source,
                 )
         for row, content in defaults:
             missing_defaults("", content)
@@ -557,9 +581,9 @@ class Catalog:
         metadata: dict[str, dict] = {}
         for row in self.data.get("tasks", []):
             if self.enabled(row, chosen):
-                fragment = self.template(row["template"]).decode().strip()
+                fragment = template(row["template"]).decode().strip()
                 if "preamble" in row:
-                    fragment = self.template(row["preamble"]).decode().strip() + "\n" + fragment
+                    fragment = template(row["preamble"]).decode().strip() + "\n" + fragment
                 directory = row.get("directory_env")
                 if directory is not None:
                     if not isinstance(directory, str) or not re.fullmatch(
