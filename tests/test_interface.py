@@ -413,6 +413,7 @@ async def test_wizard_review_keyboard_and_layout(lang, size):
         assert app.focused is app.query_one("#cancel")
         await pilot.press("tab", "ctrl+s", "end")
         await pilot.pause()
+        await pilot.wait_for_scheduled_animations()
         review = app.query_one("#review")
         assert app.focused is review
         assert review.scroll_y == review.max_scroll_y > 0
@@ -420,6 +421,7 @@ async def test_wizard_review_keyboard_and_layout(lang, size):
         assert button.size.width >= len(str(button.label))
         await pilot.press("home")
         await pilot.pause()
+        await pilot.wait_for_scheduled_animations()
         assert review.scroll_y == 0
         await pilot.press("enter")
     assert app.return_value is not None
