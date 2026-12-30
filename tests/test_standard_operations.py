@@ -688,3 +688,208 @@ def test_env_local_creates_private_copy(tmp_path):
     local.write_text("KEY=local\n")
     assert subprocess.run(command, cwd=tmp_path).returncode == 2
     assert local.read_text() == "KEY=local\n"
+
+
+def test_dart_framework_and_optional_runners():
+    catalog = Catalog(BOX)
+    wizard = Wizard(catalog, [], [])
+    assert not wizard.eligible("flutter")
+    wizard.toggle("dart")
+    assert wizard.eligible("flutter")
+    assert wizard.eligible("dart-tests")
+    assert not wizard.eligible("flutter-i18n")
+    wizard.toggle("flutter")
+    assert wizard.eligible("flutter-i18n")
+    wizard.toggle("flutter-i18n")
+    wizard.toggle("dart-tests")
+    wizard.toggle("dart")
+    assert not wizard.chosen
+    assert catalog.resolve(["flutter"]) == ["dart", "flutter"]
+    assert "task.test" not in catalog.render(["flutter"])
+    assert "task.translations" not in catalog.render(["dart-tests"])
+
+
+@pytest.mark.parametrize("sdk", ["dart", "flutter"])
+def test_package_settings_and_ignore_ownership(tmp_path, sdk):
+    from kitflow.engine import apply, load_config, plan
+    from kitflow.inspection import project_tools
+
+    catalog = Catalog(BOX)
+    project = tmp_path / "client app"
+    project.mkdir()
+    config = tmp_path / "mise.toml"
+    config.write_text('[vars]\ndart_directory = "client app"\n[tasks.custom]\nrun="echo mine"\n')
+    selected = [sdk, "docker", "env-example"]
+    result = plan(tmp_path, catalog, selected, load_config(tmp_path))
+    assert not (tmp_path / ".gitignore").exists()
+    apply(result, {})
+    data = tomllib.loads(config.read_text())
+    assert data["tasks"]["custom"]["run"] == "echo mine"
+    assert data["vars"]["dart_directory"] == "client app"
+    assert ("flutter_build_target" in data["vars"]) == (sdk == "flutter")
+    assert 'DART_ENTRYPOINT=""' in (tmp_path / ".env.example").read_text()
+    issues = []
+    tools = set(project_tools(tmp_path, result.selected, data["vars"], issues))
+    assert "dart" in tools
+    assert ("flutter" in tools) == (sdk == "flutter")
+    manifest = project / "pubspec.yaml"
+    assert [path for path, _ in issues] == [manifest]
+    assert not manifest.exists()
+    manifest.write_text("name: demo\n# kept\n")
+    issues.clear()
+    list(project_tools(tmp_path, result.selected, data["vars"], issues))
+    assert not issues
+    for file in [".gitignore", ".dockerignore"]:
+        rules = (tmp_path / file).read_text()
+        assert ".dart_tool" in rules
+        assert ("build/" if file == ".gitignore" else "**/build") in rules.splitlines()
+        assert ("flutter-plugins-dependencies" in rules) == (sdk == "flutter")
+        assert "pubspec.lock" not in rules
+        assert ".metadata" not in rules
+    assert not plan(tmp_path, catalog, selected, load_config(tmp_path)).changes
+    ignore = tmp_path / ".gitignore"
+    ignore.write_text(ignore.read_text() + "personal/\n")
+    apply(plan(tmp_path, catalog, ["python"], load_config(tmp_path)), {})
+    assert ".dart_tool" not in ignore.read_text()
+    assert ignore.read_text().endswith("personal/\n")
+    assert manifest.read_text() == "name: demo\n# kept\n"
+    assert tomllib.loads(config.read_text())["vars"]["dart_directory"] == "client app"
+
+
+def test_switch_between_dart_and_flutter_preserves_sdk_project(tmp_path):
+    from kitflow.engine import apply, load_config, plan
+
+    catalog = Catalog(BOX)
+    original = {
+        ".gitignore": "# SDK rules\n.dart_tool/\n",
+        "pubspec.yaml": "name: sample\n",
+        "pubspec.lock": "# locked\n",
+        "analysis_options.yaml": "analyzer: {}\n",
+    }
+    for name, content in original.items():
+        (tmp_path / name).write_text(content)
+    for sdk in ("dart", "flutter", "dart"):
+        selected = [sdk, "dart-tests"]
+        apply(plan(tmp_path, catalog, selected, load_config(tmp_path)), {})
+        tasks = tomllib.loads((tmp_path / "mise.toml").read_text())["tasks"]
+        assert ("flutter:devices" in tasks) == (sdk == "flutter")
+        assert f"{sdk} pub get" in tasks["pub:get"]["run"]
+        assert f"{sdk} test" in tasks["test"]["run"]
+        assert f"{sdk} analyze" in tasks["lint"]["run"]
+        assert not plan(tmp_path, catalog, selected, load_config(tmp_path)).changes
+        for name, content in original.items():
+            assert (tmp_path / name).read_text() == content
+
+
+@pytest.mark.parametrize("desktop", ["tauri", "gpui"])
+def test_flutter_does_not_replace_desktop_start(desktop):
+    catalog = Catalog(BOX)
+    combined = catalog.render([desktop, "flutter"])
+    assert combined["task.start"].content == catalog.render([desktop])["task.start"].content
+    assert "task.flutter:run" in combined
+
+
+@pytest.mark.skipif(shutil.which("mise") is None, reason="mise executable not installed")
+@pytest.mark.parametrize("sdk", ["dart", "flutter"])
+def test_package_commands_use_selected_sdk(tmp_path, sdk):
+    from kitflow.engine import apply, load_config, plan
+
+    package = tmp_path / "sample app"
+    package.mkdir()
+    (package / "pubspec.yaml").write_text("name: sample\n")
+    (package / "my app.dart").write_text("void main() {}\n")
+    binaries = tmp_path / "bin"
+    binaries.mkdir()
+    log = tmp_path / "calls"
+    for tool in ("dart", "flutter"):
+        path = binaries / tool
+        path.write_text(
+            f"#!{sys.executable}\nimport json, os, sys\nfrom pathlib import Path\n"
+            'with Path(os.environ["CALL_LOG"]).open("a") as f:\n'
+            "    print(json.dumps([os.getcwd(), Path(sys.argv[0]).name, *sys.argv[1:]]), file=f)\n"
+            'sys.exit(int(os.environ.get("SDK_EXIT","0")))\n'
+        )
+        path.chmod(0o755)
+    (tmp_path / "mise.toml").write_text(
+        '[vars]\ndart_directory="sample app"\ndart_entrypoint="my app.dart"\n'
+    )
+    selected = ["flutter-i18n" if sdk == "flutter" else "dart", "dart-tests"]
+    apply(plan(tmp_path, Catalog(BOX), selected, load_config(tmp_path)), {})
+    env = {
+        **{
+            k: v
+            for k, v in os.environ.items()
+            if k
+            not in {
+                "PROJECT_DART_DIRECTORY",
+                "SDK_EXIT",
+                "DART_ENTRYPOINT",
+                "FLUTTER_BUILD_TARGET",
+                "FLUTTER_DEVICE",
+                "FLUTTER_FLAVOR",
+            }
+        },
+        "PATH": f"{binaries}:{os.environ['PATH']}",
+        "CALL_LOG": str(log),
+        "MISE_TRUSTED_CONFIG_PATHS": str(tmp_path),
+        "MISE_CACHE_DIR": str(tmp_path / "cache"),
+        "MISE_STATE_DIR": str(tmp_path / "state"),
+    }
+
+    def run(task, *, fail=False, **variables):
+        log.write_text("")
+        result = subprocess.run(
+            ["mise", "run", task],
+            cwd=tmp_path,
+            env={**env, **variables},
+            capture_output=True,
+            text=True,
+        )
+        assert (result.returncode != 0) == fail, result.stdout + result.stderr
+        rows = [json.loads(line) for line in log.read_text().splitlines()]
+        assert all(Path(row[0]) == package.resolve() for row in rows)
+        return [row[1:] for row in rows]
+
+    extra = ["--no-pub"] if sdk == "flutter" else []
+    assert run("verify") == [
+        [sdk, "analyze", *extra],
+        ["dart", "format", "--output=none", "--set-exit-if-changed", "."],
+        [sdk, "test", *extra],
+    ]
+    assert run("verify", fail=True, SDK_EXIT="3") == [[sdk, "analyze", *extra]]
+    assert run("pub:get") == [[sdk, "pub", "get"]]
+    assert run("pub:outdated") == [[sdk, "pub", "outdated"]]
+    assert run("format") == [["dart", "format", "."]]
+    assert run("lint-fix") == [["dart", "fix", "--apply"]]
+    if sdk == "flutter":
+        assert run("start", FLUTTER_DEVICE="Test phone", FLUTTER_FLAVOR="demo") == [
+            [
+                "flutter",
+                "run",
+                "--no-pub",
+                "--target",
+                "my app.dart",
+                "--device-id",
+                "Test phone",
+                "--flavor",
+                "demo",
+            ]
+        ]
+        assert run("build", FLUTTER_BUILD_TARGET="apk") == [
+            ["flutter", "build", "apk", "--release", "--no-pub", "--target", "my app.dart"]
+        ]
+        assert run("build", fail=True, FLUTTER_BUILD_TARGET="--help") == []
+        assert run("flutter:doctor") == [["flutter", "doctor"]]
+        assert run("flutter:devices") == [["flutter", "devices"]]
+        assert run("translations") == [["flutter", "gen-l10n"]]
+    else:
+        assert run("start") == [["dart", "run", "my app.dart"]]
+        assert run("build") == [["dart", "compile", "exe", "my app.dart", "-o", "build/my app"]]
+        assert run("build", fail=True, DART_ENTRYPOINT="missing.dart") == []
+        (package / "bin").mkdir()
+        (package / "bin/first.dart").touch()
+        assert run("build", DART_ENTRYPOINT="") == [
+            ["dart", "compile", "exe", "bin/first.dart", "-o", "build/first"]
+        ]
+        (package / "bin/second.dart").touch()
+        assert run("build", fail=True, DART_ENTRYPOINT="") == []

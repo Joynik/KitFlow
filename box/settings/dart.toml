@@ -1,0 +1,7 @@
+[vars]
+dart_directory = "."
+dart_entrypoint = ""
+
+[env]
+PROJECT_DART_DIRECTORY = "{{ env.PROJECT_DART_DIRECTORY | default(value=config_root ~ '/' ~ vars.dart_directory) }}"
+DART_ENTRYPOINT = "{{ env.DART_ENTRYPOINT | default(value=vars.dart_entrypoint) }}"

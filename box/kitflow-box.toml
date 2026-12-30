@@ -44,6 +44,14 @@ description = "Swift sources, formatting, and a separately selected SwiftPM or X
 requires = []
 conflicts = []
 
+[[components]]
+id = "dart"
+label = "Dart"
+category = "Languages"
+description = "Manage packages, analyze, format, run and build a Dart project."
+requires = []
+conflicts = []
+
 # Components: databases
 
 [[components]]
@@ -335,6 +343,16 @@ description = "Add a starter and F5 debugging. For TypeScript, install typescrip
 requires = ["javascript"]
 when = ["javascript"]
 
+# Components: frameworks — Dart
+
+[[components]]
+id = "flutter"
+label = "Flutter"
+category = "Frameworks"
+description = "Use Flutter for package management, analysis, tests and application builds."
+requires = ["dart"]
+when = ["dart"]
+
 # Components: frameworks — Rust
 
 [[components]]
@@ -498,6 +516,14 @@ conflicts = []
 recommended = true
 
 [[components]]
+id = "dart-tests"
+label = "Dart and Flutter tests"
+category = "Tests"
+description = "Run dart test or flutter test for the selected project."
+requires = ["dart"]
+recommended = true
+
+[[components]]
 id = "test-sqlite"
 label = "SQLite"
 category = "Test database"
@@ -551,6 +577,13 @@ description = ""
 requires = ["bun"]
 conflicts = []
 
+[[components]]
+id = "flutter-i18n"
+label = "Flutter translations"
+category = "Translations"
+description = "Generate Dart localizations from ARB files with flutter gen-l10n."
+requires = ["flutter"]
+
 # Components: environment files
 
 [[components]]
@@ -600,6 +633,8 @@ fragments = [
   { template = "templates/gitignore/vscode-extension.txt", when = ["vscode-extension"] },
   { template = "templates/gitignore/rust.txt", when = ["rust"] },
   { template = "templates/gitignore/swift.txt", when = ["swift"] },
+  { template = "templates/gitignore/dart.txt", when = ["dart"] },
+  { template = "templates/gitignore/flutter.txt", when = ["flutter"] },
   { template = "templates/gitignore/django.txt", when = ["django"] },
   { template = "templates/gitignore/nextjs.txt", when = ["nextjs"] },
   { template = "templates/gitignore/nuxt.txt", when = ["nuxt"] },
@@ -652,6 +687,8 @@ fragments = [
   { template = "templates/dockerignore/javascript.txt", when = ["javascript"] },
   { template = "templates/dockerignore/rust.txt", when = ["rust"] },
   { template = "templates/dockerignore/swift.txt", when = ["swift"] },
+  { template = "templates/dockerignore/dart.txt", when = ["dart"] },
+  { template = "templates/dockerignore/flutter.txt", when = ["flutter"] },
   { template = "templates/dockerignore/django.txt", when = ["django"] },
   { template = "templates/dockerignore/nextjs.txt", when = ["nextjs"] },
   { template = "templates/dockerignore/nuxt.txt", when = ["nuxt"] },
@@ -969,7 +1006,7 @@ name = "check"
 template = "tasks/check-lint.sh"
 when = []
 description = "Check code, formatting, types and migrations"
-when_any = ["ruff", "django", "djlint", "rumdl", "rust", "bun", "swiftlint"]
+when_any = ["ruff", "django", "djlint", "rumdl", "rust", "bun", "swiftlint", "dart"]
 
 [[tasks]]
 id = "check-format"
@@ -977,7 +1014,7 @@ name = "check"
 template = "tasks/check-format-check.sh"
 when = []
 description = "Check code, formatting, types and migrations"
-when_any = ["ruff", "rust", "bun", "rumdl", "djlint", "swift"]
+when_any = ["ruff", "rust", "bun", "rumdl", "djlint", "swift", "dart"]
 
 [[tasks]]
 id = "check-types"
@@ -1016,7 +1053,7 @@ name = "verify"
 template = "tasks/verify-check.sh"
 when = []
 description = "Run checks, application checks and tests sequentially"
-when_any = ["alembic", "bun", "django", "djlint", "ruff", "rumdl", "rust", "swift", "swiftlint", "ty", "mypy", "prisma"]
+when_any = ["alembic", "bun", "django", "djlint", "ruff", "rumdl", "rust", "swift", "swiftlint", "ty", "mypy", "prisma", "dart"]
 
 [[tasks]]
 id = "verify-app"
@@ -1032,7 +1069,7 @@ name = "verify"
 template = "tasks/verify-test.sh"
 when = []
 description = "Run checks, application checks and tests sequentially"
-when_any = ["pytest", "unittest", "django-tests", "bun-tests", "rust-tests", "swift-tests"]
+when_any = ["pytest", "unittest", "django-tests", "bun-tests", "rust-tests", "swift-tests", "dart-tests"]
 
 # Tasks: lint and fixes
 
@@ -1273,6 +1310,168 @@ template = "tasks/swift-format-check.sh"
 when = ["swift"]
 directory_env = "PROJECT_SWIFT_DIRECTORY"
 description = "Check formatting without applying fixes"
+
+# Tasks: Dart and Flutter
+
+[[tasks]]
+id = "dart-pub-get"
+name = "pub:get"
+template = "tasks/dart-pub-get.sh"
+when = ["dart"]
+when_not = ["flutter"]
+directory_env = "PROJECT_DART_DIRECTORY"
+description = "Get project dependencies"
+
+[[tasks]]
+id = "dart-pub-outdated"
+name = "pub:outdated"
+template = "tasks/dart-pub-outdated.sh"
+when = ["dart"]
+when_not = ["flutter"]
+directory_env = "PROJECT_DART_DIRECTORY"
+description = "Show outdated project dependencies"
+
+[[tasks]]
+id = "dart-lint"
+name = "lint"
+template = "tasks/dart-lint.sh"
+when = ["dart"]
+when_not = ["flutter"]
+directory_env = "PROJECT_DART_DIRECTORY"
+description = "Lint selected project components"
+
+[[tasks]]
+id = "dart-test"
+name = "test"
+template = "tasks/dart-test.sh"
+when = ["dart", "dart-tests"]
+when_not = ["flutter"]
+directory_env = "PROJECT_DART_DIRECTORY"
+description = "Run selected test runners"
+
+[[tasks]]
+id = "dart-build"
+name = "build"
+template = "tasks/dart-build.sh"
+when = ["dart"]
+when_not = ["flutter"]
+directory_env = "PROJECT_DART_DIRECTORY"
+description = "Build selected project components"
+
+[[tasks]]
+id = "dart-run"
+name = "dart:run"
+template = "tasks/dart-run.sh"
+when = ["dart"]
+when_not = ["flutter"]
+directory_env = "PROJECT_DART_DIRECTORY"
+description = "Run the Dart application"
+
+[[tasks]]
+id = "dart-start"
+name = "start"
+template = "tasks/dart-run.sh"
+when = ["dart"]
+when_not = ["flutter", "tauri", "gpui"]
+directory_env = "PROJECT_DART_DIRECTORY"
+description = "Start"
+
+[[tasks]]
+id = "flutter-pub-get"
+name = "pub:get"
+template = "tasks/flutter-pub-get.sh"
+when = ["flutter"]
+directory_env = "PROJECT_DART_DIRECTORY"
+description = "Get project dependencies"
+
+[[tasks]]
+id = "flutter-pub-outdated"
+name = "pub:outdated"
+template = "tasks/flutter-pub-outdated.sh"
+when = ["flutter"]
+directory_env = "PROJECT_DART_DIRECTORY"
+description = "Show outdated project dependencies"
+
+[[tasks]]
+id = "flutter-lint"
+name = "lint"
+template = "tasks/flutter-lint.sh"
+when = ["flutter"]
+directory_env = "PROJECT_DART_DIRECTORY"
+description = "Lint selected project components"
+
+[[tasks]]
+id = "flutter-test"
+name = "test"
+template = "tasks/flutter-test.sh"
+when = ["flutter", "dart-tests"]
+directory_env = "PROJECT_DART_DIRECTORY"
+description = "Run selected test runners"
+
+[[tasks]]
+id = "flutter-build"
+name = "build"
+template = "tasks/flutter-build.sh"
+when = ["flutter"]
+directory_env = "PROJECT_DART_DIRECTORY"
+description = "Build selected project components"
+
+[[tasks]]
+id = "flutter-run"
+name = "flutter:run"
+template = "tasks/flutter-run.sh"
+when = ["flutter"]
+directory_env = "PROJECT_DART_DIRECTORY"
+description = "Run the Flutter application"
+
+[[tasks]]
+id = "flutter-start"
+name = "start"
+template = "tasks/flutter-run.sh"
+when = ["flutter"]
+when_not = ["tauri", "gpui"]
+directory_env = "PROJECT_DART_DIRECTORY"
+description = "Start"
+
+[[tasks]]
+id = "dart-lint-fix"
+name = "lint-fix"
+template = "tasks/dart-lint-fix.sh"
+when = ["dart"]
+directory_env = "PROJECT_DART_DIRECTORY"
+description = "Apply supported lint fixes"
+
+[[tasks]]
+id = "dart-format"
+name = "format"
+template = "tasks/dart-format.sh"
+when = ["dart"]
+directory_env = "PROJECT_DART_DIRECTORY"
+description = "Format selected project components"
+
+[[tasks]]
+id = "dart-format-check"
+name = "format-check"
+template = "tasks/dart-format-check.sh"
+when = ["dart"]
+directory_env = "PROJECT_DART_DIRECTORY"
+description = "Check formatting without applying fixes"
+
+[[tasks]]
+id = "flutter-doctor"
+name = "flutter:doctor"
+template = "tasks/flutter-doctor.sh"
+when = ["flutter"]
+directory_env = "PROJECT_DART_DIRECTORY"
+description = "Check the Flutter toolchain"
+
+[[tasks]]
+id = "flutter-devices"
+name = "flutter:devices"
+template = "tasks/flutter-devices.sh"
+when = ["flutter"]
+directory_env = "PROJECT_DART_DIRECTORY"
+description = "List Flutter devices"
 
 # Tasks: VS Code desktop extension
 
@@ -1866,6 +2065,14 @@ when = ["script-i18n"]
 directory_env = "PROJECT_JAVASCRIPT_DIRECTORY"
 description = "Update and compile selected translations"
 
+[[tasks]]
+id = "flutter-i18n"
+name = "translations"
+template = "tasks/flutter-i18n.sh"
+when = ["flutter-i18n"]
+directory_env = "PROJECT_DART_DIRECTORY"
+description = "Update and compile selected translations"
+
 # Tasks: Docker Compose
 
 [[tasks]]
@@ -2053,6 +2260,18 @@ id = "javascript"
 example_section = "JavaScript and TypeScript"
 template = "settings/javascript.toml"
 when = ["javascript"]
+
+[[defaults]]
+id = "dart"
+example_section = "Dart"
+template = "settings/dart.toml"
+when = ["dart"]
+
+[[defaults]]
+id = "flutter"
+example_section = "Flutter"
+template = "settings/flutter.toml"
+when = ["flutter"]
 
 [[defaults]]
 id = "rust-tauri"

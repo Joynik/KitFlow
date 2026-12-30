@@ -111,6 +111,8 @@ def test_standard_check_runs_only_checks_and_preserves_failure_status(tmp_path):
         "bunx",
         "npm",
         "cargo",
+        "dart",
+        "flutter",
         "uv",
         "djlint",
         "swift",
@@ -139,6 +141,7 @@ def test_standard_check_runs_only_checks_and_preserves_failure_status(tmp_path):
         "PROJECT_JAVASCRIPT_DIRECTORY": str(tmp_path),
         "PROJECT_RUST_DIRECTORY": str(tmp_path),
         "PROJECT_SWIFT_DIRECTORY": str(tmp_path),
+        "PROJECT_DART_DIRECTORY": str(tmp_path),
         "SWIFT_BACKEND": "swiftpm",
     }
     result = subprocess.run(["/bin/sh", "-c", script], cwd=tmp_path, env=env)
@@ -148,6 +151,9 @@ def test_standard_check_runs_only_checks_and_preserves_failure_status(tmp_path):
     assert "--reformat" not in commands
     assert "--dry-run" in commands
     assert "--no-pretty" in commands
+    assert commands.count("flutter analyze --no-pub") == 1
+    assert commands.count("dart format --output=none --set-exit-if-changed .") == 1
+    assert "dart analyze" not in commands
     assert all(tool in commands for tool in ("ruff", "rumdl", "ty", "bun", "cargo", "djlint"))
     log.unlink()
     result = subprocess.run(

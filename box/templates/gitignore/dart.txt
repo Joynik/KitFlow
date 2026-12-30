@@ -1,0 +1,8 @@
+# Dart
+.dart_tool/
+.pub/
+.pub-cache/
+.packages
+build/
+coverage/
+**/doc/api/

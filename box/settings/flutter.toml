@@ -1,0 +1,9 @@
+[vars]
+flutter_device = ""
+flutter_build_target = "web"
+flutter_flavor = ""
+
+[env]
+FLUTTER_DEVICE = "{{ env.FLUTTER_DEVICE | default(value=vars.flutter_device) }}"
+FLUTTER_BUILD_TARGET = "{{ env.FLUTTER_BUILD_TARGET | default(value=vars.flutter_build_target) }}"
+FLUTTER_FLAVOR = "{{ env.FLUTTER_FLAVOR | default(value=vars.flutter_flavor) }}"

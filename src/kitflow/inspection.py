@@ -133,6 +133,8 @@ def explain(catalog, result, target, console):
 
 TOOLS = {
     "python": ("uv",),
+    "dart": ("dart",),
+    "flutter": ("flutter",),
     "rust": ("cargo",),
     "swift": ("swift",),
     "bun": ("bun",),
@@ -156,6 +158,10 @@ def project_tools(root, components, variables, issues):
 
     if "python" in components and (project := check_path(root, "project_root")):
         check_path(project, "python_source")
+    if "dart" in components and (package := check_path(root, "dart_directory")):
+        manifest = package / "pubspec.yaml"
+        if not manifest.is_file():
+            issues.append((manifest, tr("Set vars.dart_directory to the folder with pubspec.yaml")))
     for key in ("javascript_directory", "rust_directory", "swift_directory"):
         if key in variables:
             check_path(root, key)

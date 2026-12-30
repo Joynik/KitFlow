@@ -1,0 +1,14 @@
+# Flutter
+.flutter-plugins
+.flutter-plugins-dependencies
+.widget_preview/
+**/ios/Flutter/.last_build_id
+**/android/app/debug/
+**/android/app/profile/
+**/android/app/release/
+**/android/local.properties
+**/android/key.properties
+*.jks
+*.keystore
+app.*.symbols
+app.*.map.json
