@@ -218,6 +218,35 @@ Nuitka нужны компилятор C и Nuitka в окружении про�
 - Укажите в `i18n_languages` целевые языки без `i18n_source_language`. Выполните
   `mise run translations`. Для Babel нужна карта извлечения, для скриптов пакета — `i18n_script`.
 
+### Dart и Flutter
+
+Откройте пакет с `pubspec.yaml`. Для нового приложения сначала выполните `dart create my_app` или
+`flutter create my_app` и перейдите в `my_app`. Выберите Dart, затем при необходимости Flutter.
+Включите «Тесты Dart и Flutter», чтобы запускать тесты через `verify`. KitFlow сохраняет файлы SDK и
+оставляет существующий `.gitignore` без маркеров KitFlow под вашим управлением.
+
+Для первой настройки выберите одну команду. Параметр `-c` заменяет весь выбор.
+
+```bash
+kitflow init -c dart,dart-tests -y
+kitflow init -c flutter,dart-tests -y
+```
+
+Выполните `mise run pub:get`, затем `mise run verify`. Задача `lint` запускает анализ один раз.
+Задача `pub:outdated` показывает доступные обновления пакетов. Команды `format` и `lint-fix`
+применяют исправления. В секции `[vars]` задайте `dart_directory` относительно `mise.toml`. Для
+запуска используйте `start`. Если выбраны Tauri или GPUI, используйте `dart:run` или `flutter:run`.
+
+- **Dart.** Задача `build` компилирует единственный файл `bin/*.dart` в каталог `build/`. При другом
+  пути или нескольких файлах задайте `dart_entrypoint`. Без этой настройки `start` выполняет
+  `dart run`.
+- **Flutter.** По умолчанию `build` собирает `lib/main.dart` для `web`. В `[vars]` можно изменить
+  `dart_entrypoint` и `flutter_build_target`. Другие цели сборки — `apk`, `appbundle`, `ios`, `ipa`,
+  `macos`, `linux` и `windows`. Проверьте окружение через `flutter:doctor`, а устройства через
+  `flutter:devices`. Укажите устройство в `flutter_device` и вариант сборки в `flutter_flavor`, если
+  платформа его поддерживает. Для проекта с настроенным `flutter gen-l10n` и файлами ARB выберите
+  «Переводы Flutter» и выполните `mise run translations`.
+
 ### Настольные приложения на Rust
 
 Выберите Rust, затем GPUI или Tauri. В существующем проекте откройте изменение конфигурации. KitFlow

@@ -264,6 +264,35 @@ Django and FastAPI applications must read their framework environment examples e
 Flask, use `app.config.from_prefixed_env()` or an equivalent loader. Uncomment examples you intend
 to use.
 
+### Dart and Flutter
+
+Open a package with `pubspec.yaml`. For a new app, first use `dart create my_app` or
+`flutter create my_app` and enter `my_app`. Select **Dart**, then optionally **Flutter**. Select
+**Dart and Flutter tests** to include tests in `verify`. KitFlow leaves the SDK project files
+intact. An existing `.gitignore` without KitFlow markers stays user-owned.
+
+For a new KitFlow setup, choose one of the following commands. The `-c` option replaces the
+selection.
+
+```bash
+kitflow init -c dart,dart-tests -y
+kitflow init -c flutter,dart-tests -y
+```
+
+Run `mise run pub:get` before `mise run verify`. Analysis runs once in `lint`. Use `pub:outdated` to
+inspect package updates. Only `format` and `lint-fix` apply formatting and analyzer fixes. Set
+`[vars].dart_directory` to the package directory relative to `mise.toml`. Use `start` to run the
+app. With Tauri or GPUI, use `dart:run` or `flutter:run` instead.
+
+- **Dart.** `build` compiles the only `bin/*.dart` file into `build/`. Set `dart_entrypoint` for a
+  different path or multiple files. Without this setting, `start` uses `dart run`.
+- **Flutter.** `build` uses `lib/main.dart` and targets `web` by default. Set `dart_entrypoint` and
+  `flutter_build_target` in `[vars]`. Other targets are `apk`, `appbundle`, `ios`, `ipa`, `macos`,
+  `linux` and `windows`. Use `flutter:doctor` and `flutter:devices` to check the host and device.
+  Set `flutter_device` for launch and `flutter_flavor` for platforms with configured flavors. Select
+  **Flutter translations** to run `mise run translations` on a project configured for
+  `flutter gen-l10n` with ARB files.
+
 ### Rust desktop applications
 
 Select **Rust**, then **GPUI** or **Tauri**. To switch an existing project, choose **Change setup**.

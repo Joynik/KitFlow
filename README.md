@@ -49,6 +49,12 @@ From this checkout, test unpublished templates with
 `uv run kitflow init --project /path/to/project --box ./box`. See
 [the user instructions](src/kitflow/INSTRUCTION.md) and [the box format](docs/CATALOG.md).
 
+## Dart and Flutter
+
+Choose **Dart** under Languages. Add **Flutter** for a Flutter project. KitFlow uses the existing
+`pubspec.yaml` and leaves source files untouched. See
+[setup and build targets](src/kitflow/INSTRUCTION.md#dart-and-flutter).
+
 ## Rust desktop applications
 
 Select Rust and choose Tauri or GPUI. To try a GPUI Component window in an empty directory:

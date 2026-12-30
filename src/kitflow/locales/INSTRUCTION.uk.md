@@ -220,6 +220,35 @@ Nuitka потрібні компілятор C і Nuitka в середовищі
   `mise run translations`. Для Babel потрібна карта видобування, для скриптів пакета —
   `i18n_script`.
 
+### Dart і Flutter
+
+Відкрийте пакет із `pubspec.yaml`. Для нового застосунку спочатку виконайте `dart create my_app` або
+`flutter create my_app` і перейдіть у `my_app`. Виберіть Dart, потім за потреби Flutter. Увімкніть
+«Тести Dart і Flutter», щоб запускати тести через `verify`. KitFlow зберігає файли SDK і залишає
+наявний `.gitignore` без маркерів KitFlow під вашим керуванням.
+
+Для першого налаштування виберіть одну команду. Параметр `-c` замінює весь вибір.
+
+```bash
+kitflow init -c dart,dart-tests -y
+kitflow init -c flutter,dart-tests -y
+```
+
+Виконайте `mise run pub:get`, потім `mise run verify`. Завдання `lint` запускає аналіз один раз.
+Завдання `pub:outdated` показує доступні оновлення пакетів. Команди `format` і `lint-fix`
+застосовують виправлення. У секції `[vars]` задайте `dart_directory` відносно `mise.toml`. Для
+запуску використовуйте `start`. Якщо вибрано Tauri або GPUI, використовуйте `dart:run` або
+`flutter:run`.
+
+- **Dart.** Завдання `build` компілює єдиний файл `bin/*.dart` у каталог `build/`. Для іншого шляху
+  або кількох файлів задайте `dart_entrypoint`. Без цього налаштування `start` виконує `dart run`.
+- **Flutter.** Типово `build` збирає `lib/main.dart` для `web`. У `[vars]` можна змінити
+  `dart_entrypoint` і `flutter_build_target`. Інші цілі збирання — `apk`, `appbundle`, `ios`, `ipa`,
+  `macos`, `linux` і `windows`. Перевірте середовище через `flutter:doctor`, а пристрої через
+  `flutter:devices`. Укажіть пристрій у `flutter_device` і варіант збирання у `flutter_flavor`, якщо
+  платформа його підтримує. Для проєкту з налаштованим `flutter gen-l10n` і файлами ARB виберіть
+  «Переклади Flutter» та виконайте `mise run translations`.
+
 ### Настільні застосунки на Rust
 
 Виберіть Rust, потім GPUI або Tauri. У наявному проєкті відкрийте зміну конфігурації. KitFlow змінює
