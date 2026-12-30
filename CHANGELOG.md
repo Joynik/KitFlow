@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+## 0.28.0 — 2026-12-30
+
+### Added
+
+- Choose Dart or Flutter to configure package management, analysis, formatting, tests, application
+  launch and builds. Flutter also supports device selection and localization generation.
+- Check the SDK and package path with `kitflow doctor`. Managed Git and Docker ignore rules exclude
+  generated files and keep the package lockfile visible.
+
 ## 0.27.0 — 2026-12-25
 
 ### Added
